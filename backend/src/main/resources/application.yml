@@ -1,0 +1,39 @@
+server:
+  port: 8080
+
+spring:
+  profiles:
+    active: local
+  application:
+    name: archives-backend
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 200MB
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+
+archive:
+  storage-root: D:/develop/java/archives-management/storage
+  ocr-service-url: http://127.0.0.1:8009
+  ocr-timeout-seconds: 120
+  max-single-file-bytes: 52428800
+  max-zip-entries: 150
+  max-zip-total-bytes: 524288000
+  watermark:
+    on-download: false
+  jwt:
+    # 生产环境请在 application-local.yml 或环境变量 JWT_SECRET 中覆盖（至少 32 字节）
+    secret: ${JWT_SECRET:ArchivesMgmtLocalDevSecretKey2026ChangeInProd!}
+    expire-hours: 12
+  cors:
+    allowed-origins:
+      - http://localhost:5173
+      - http://127.0.0.1:5173

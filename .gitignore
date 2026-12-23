@@ -1,0 +1,35 @@
+# 本地配置与敏感信息
+backend/src/main/resources/application-local.yml
+.env
+.env.*
+
+# 运行时存储与临时文件
+storage/
+*.log
+
+# Python / OCR
+ocr-service/.venv/
+__pycache__/
+*.py[cod]
+
+# Java / Maven
+backend/target/
+*.class
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+
+# IDE & OS
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+.DS_Store
+
+# 原始样本与本地识别报告（含测试学号/姓名，不提交到公开仓库）
+100张（学号单独编号）/
+docs/ocr-benchmark.md
+docs/ocr-benchmark-detail.json
+docs/demo-20-files.md
+docs/import-report.md
