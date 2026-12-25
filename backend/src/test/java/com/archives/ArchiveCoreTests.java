@@ -7,6 +7,7 @@ import com.archives.security.AuthUser;
 import com.archives.security.JwtUtil;
 import com.archives.service.ExcelExportService;
 import com.archives.service.FileStorageService;
+import com.archives.service.IpRegionService;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
@@ -73,5 +74,18 @@ class ArchiveCoreTests {
             assertEquals("10000001", wb.getSheetAt(0).getRow(1).getCell(1).getStringCellValue());
             assertEquals("完整", wb.getSheetAt(0).getRow(1).getCell(16).getStringCellValue());
         }
+    }
+
+    @Test
+    void ipRegionFormatterShouldProduceCleanLabels() {
+        assertEquals("安徽 · 合肥 · 移动", IpRegionService.formatRegion("中国|0|安徽省|合肥市|移动"));
+        assertEquals("上海 · 电信", IpRegionService.formatRegion("中国|0|上海市|上海市|电信"));
+        assertEquals("新加坡", IpRegionService.formatRegion("新加坡|0|0|0|0"));
+        IpRegionService svc = new IpRegionService();
+        svc.init();
+        String r = svc.resolve("223.241.138.82");
+        assertNotNull(r);
+        assertFalse(r.isBlank(), "223.241.138.82 should resolve from bundled ip2region.xdb");
+        svc.destroy();
     }
 }

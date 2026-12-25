@@ -20,6 +20,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AuditLogService {
     private final AuditLogMapper auditLogMapper;
+    private final IpRegionService ipRegionService;
 
     public void record(AuthUser user, String action, String targetType, String targetId, String detail, String result) {
         recordRaw(
@@ -85,6 +86,7 @@ public class AuditLogService {
 
         Page<AuditLog> page = auditLogMapper.selectPage(
                 new Page<>(Math.max(1, pageNum), Math.min(200, Math.max(1, pageSize))), qw);
+        page.getRecords().forEach(row -> row.setIpRegion(ipRegionService.resolve(row.getIpAddr())));
         return Map.of(
                 "records", page.getRecords(),
                 "total", page.getTotal(),

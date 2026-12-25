@@ -75,8 +75,11 @@
           </template>
         </el-table-column>
         <el-table-column prop="detail" label="操作摘要" min-width="260" show-overflow-tooltip />
-        <el-table-column label="来源 IP" width="135">
-          <template #default="{ row }"><span class="mono muted">{{ row.ipAddr || '-' }}</span></template>
+        <el-table-column label="来源 IP / 归属地" min-width="180">
+          <template #default="{ row }">
+            <div class="mono ip-addr">{{ row.ipAddr || '-' }}</div>
+            <div v-if="row.ipRegion" class="ip-region">{{ row.ipRegion }}</div>
+          </template>
         </el-table-column>
       </el-table>
 
@@ -146,6 +149,8 @@ onMounted(loadList)
 
 .op-name { font-weight: 500; color: #0f172a; }
 .muted { color: #64748b; font-size: 12px; }
+.ip-addr { color: #334155; font-size: 12.5px; }
+.ip-region { color: #64748b; font-size: 12px; margin-top: 2px; }
 
 .pager {
   display: flex;
