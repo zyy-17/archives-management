@@ -49,7 +49,7 @@
         </div>
       </div>
 
-      <div v-show="showAdv" class="adv-bar">
+      <div v-show="showAdv" class="extra-filter-panel">
         <el-select v-model="query.enrollYear" placeholder="入学年份" clearable class="f-sm" @change="search">
           <el-option v-for="y in options.enrollYears" :key="y" :label="`${y} 年`" :value="y" />
         </el-select>
@@ -59,9 +59,9 @@
         </el-select>
         <div class="gpa-range">
           <span class="range-label">GPA 区间</span>
-          <el-input-number v-model="query.minGpa" :min="0" :max="5" :step="0.1" :precision="2" placeholder="最低" controls-position="right" class="f-num" />
+          <el-input-number v-model="query.minGpa" :min="0" :max="5" :step="0.1" :precision="2" placeholder="最低" controls-position="right" class="f-num" @change="search" @keyup.enter="search" />
           <span class="range-sep">~</span>
-          <el-input-number v-model="query.maxGpa" :min="0" :max="5" :step="0.1" :precision="2" placeholder="最高" controls-position="right" class="f-num" />
+          <el-input-number v-model="query.maxGpa" :min="0" :max="5" :step="0.1" :precision="2" placeholder="最高" controls-position="right" class="f-num" @change="search" @keyup.enter="search" />
         </div>
         <el-select v-model="query.cet4Status" placeholder="CET4 状态" clearable class="f-sm" @change="search">
           <el-option label="已通过 (≥425)" value="PASSED" />
@@ -80,8 +80,8 @@
         style="width: 100%; margin-top: 14px"
         @selection-change="onSelectionChange"
       >
-        <el-table-column type="selection" width="46" />
-        <el-table-column label="学生" min-width="175">
+        <el-table-column type="selection" width="42" />
+        <el-table-column label="学生" min-width="135">
           <template #default="{ row }">
             <div class="student-cell">
               <span class="surname-badge">{{ (row.name || '学').slice(0, 1) }}</span>
@@ -92,35 +92,35 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="college" label="学院" min-width="165" show-overflow-tooltip />
-        <el-table-column label="专业 / 班级" min-width="185" show-overflow-tooltip>
+        <el-table-column prop="college" label="学院" min-width="130" show-overflow-tooltip />
+        <el-table-column label="专业 / 班级" min-width="155" show-overflow-tooltip>
           <template #default="{ row }">
             <div>{{ row.major || '-' }}</div>
             <div class="sub-line">{{ row.className || '-' }} <span v-if="row.enrollmentDate">· {{ row.enrollmentDate }}</span></div>
           </template>
         </el-table-column>
-        <el-table-column label="学业摘要" min-width="155">
+        <el-table-column label="学业摘要" min-width="145">
           <template #default="{ row }">
             <div class="score-line">GPA: <b>{{ row.gpa ?? '-' }}</b> · 均分: {{ row.avgScore ?? '-' }}</div>
             <div class="sub-line">CET4: {{ row.cet4Score ?? '-' }} · CET6: {{ row.cet6Score ?? '-' }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="档案文件" width="90" align="center">
+        <el-table-column label="文件" width="64" align="center">
           <template #default="{ row }">
             <el-tag size="small" effect="plain">{{ row.docCount }} 份</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="档案状态" width="88" align="center">
+        <el-table-column label="状态" width="66" align="center">
           <template #default="{ row }">
             <el-tag :type="row.archiveComplete ? 'success' : 'warning'" size="small" effect="light">
               {{ row.archiveComplete ? '完整' : '缺项' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="archiveCode" label="档案编号" width="140">
+        <el-table-column prop="archiveCode" label="编号" width="122">
           <template #default="{ row }"><span class="mono">{{ row.archiveCode }}</span></template>
         </el-table-column>
-        <el-table-column label="操作" width="160" :fixed="isNarrow ? false : 'right'">
+        <el-table-column label="操作" width="150">
           <template #default="{ row }">
             <div class="row-actions">
               <el-button link type="primary" :disabled="!row.latestDocId" @click="$router.push(`/document/detail/${row.latestDocId}`)">查看</el-button>
@@ -511,7 +511,11 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-.adv-bar {
+.row-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.extra-filter-panel {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
