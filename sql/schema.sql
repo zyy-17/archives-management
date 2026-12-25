@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS `sys_user` (
     `real_name`       VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '真实姓名',
     `role`            VARCHAR(20)  NOT NULL COMMENT '角色：ADMIN / STUDENT',
     `must_change_pwd` TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否需要首次改密：1是 0否',
+    `token_version`   INT          NOT NULL DEFAULT 1 COMMENT '令牌版本（改密/重置时递增以踢掉旧设备）',
     `status`          TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '状态：1启用 0禁用',
     `created_at`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

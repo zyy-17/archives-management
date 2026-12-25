@@ -17,6 +17,7 @@ public class SysUser {
     private String realName;
     private String role;
     private Integer mustChangePwd;
+    private Integer tokenVersion;
     private Integer status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

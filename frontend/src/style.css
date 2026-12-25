@@ -18,6 +18,7 @@ html, body, #app {
   margin: 0;
   padding: 0;
   height: 100%;
+  overflow-x: hidden;
   font-family: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   background: var(--page-bg);
   color: var(--text-main);
@@ -36,7 +37,8 @@ html, body, #app {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 12px 16px;
   margin-bottom: 18px;
 }
 
@@ -51,6 +53,13 @@ html, body, #app {
   margin: 4px 0 0;
   font-size: 13px;
   color: var(--text-muted);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .surname-badge {
@@ -70,4 +79,41 @@ html, body, #app {
 .mono {
   font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
   font-size: 12.5px;
+}
+
+/* 移动端导航抽屉（teleported 到 body，需全局样式） */
+.mobile-nav-drawer .el-drawer__body {
+  padding: 0 !important;
+  background: var(--sidebar-bg);
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-width: 768px) {
+  .page-card {
+    padding: 14px 14px;
+    border-radius: 12px;
+  }
+
+  .page-header {
+    margin-bottom: 14px;
+  }
+
+  .page-title {
+    font-size: 18px;
+  }
+
+  .page-subtitle {
+    font-size: 12px;
+  }
+
+  .el-pagination {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    justify-content: center;
+  }
+
+  .el-dialog__body {
+    padding: 16px !important;
+  }
 }

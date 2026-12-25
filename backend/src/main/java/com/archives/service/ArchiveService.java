@@ -312,6 +312,7 @@ public class ArchiveService {
             user.setRole("STUDENT");
             user.setMustChangePwd(1);
             user.setStatus(1);
+            user.setTokenVersion(1);
             userMapper.insert(user);
         }
         s.setUserId(user.getId());
@@ -749,6 +750,28 @@ public class ArchiveService {
         paths.forEach(storageService::deleteQuietly);
         auditLogService.record(operator, "DELETE_STUDENT", "STUDENT", sno,
                 "删除学生档案及级联 " + docs.size() + " 份文档：" + sname, "SUCCESS");
+    }
+
+    @Transactional
+    public void resetStudentPassword(Long studentId, AuthUser operator) {
+        StudentProfile student = studentMapper.selectById(studentId);
+        if (student == null) throw new BizException(404, "学生不存在");
+        SysUser user = student.getUserId() == null ? null : userMapper.selectById(student.getUserId());
+        if (user == null) {
+            ensureStudentUser(student);
+            studentMapper.updateById(student);
+            user = userMapper.selectById(student.getUserId());
+        }
+        if (user == null || !"STUDENT".equals(user.getRole())) {
+            throw new BizException(400, "仅支持重置学生账号密码");
+        }
+        user.setPasswordHash(passwordEncoder.encode(student.getStudentNo()));
+        user.setMustChangePwd(1);
+        int oldTv = user.getTokenVersion() == null ? 1 : user.getTokenVersion();
+        user.setTokenVersion(oldTv + 1);
+        userMapper.updateById(user);
+        auditLogService.record(operator, "RESET_PWD", "STUDENT", student.getStudentNo(),
+                "管理员重置学生密码为学号：" + student.getName() + "（已失效旧登录态）", "SUCCESS");
     }
 
     // ====================== 文档详情、校对、删除与个人文档 ======================

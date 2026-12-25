@@ -8,7 +8,7 @@
           <span v-if="detail"> · {{ DOC_TYPE_LABEL[detail.docType] || detail.docType }}</span>
         </p>
       </div>
-      <div style="display: flex; gap: 10px">
+      <div class="header-actions">
         <el-button
           v-if="firstFile"
           type="primary"
@@ -107,7 +107,7 @@
             </div>
           </el-form>
 
-          <el-descriptions v-else :column="2" border size="small">
+          <el-descriptions v-else :column="isNarrow ? 1 : 2" border size="small">
             <el-descriptions-item label="学号">{{ detail.student?.studentNo || '-' }}</el-descriptions-item>
             <el-descriptions-item label="姓名">{{ detail.student?.name || '-' }}</el-descriptions-item>
             <el-descriptions-item label="性别">{{ detail.student?.gender || '-' }}</el-descriptions-item>
@@ -162,13 +162,29 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/utils/request'
 import { useAuthStore } from '@/stores/auth'
 import SecureFilePreview from '@/components/SecureFilePreview.vue'
 import { DOC_TYPE_LABEL, STATUS_META, downloadAuthorizedFile, formatBytes, formatDateTime } from '@/utils/fileHelper'
+
+const isNarrow = ref(false)
+let mql = null
+function syncViewport() {
+  isNarrow.value = mql ? mql.matches : window.innerWidth <= 640
+}
+onMounted(() => {
+  mql = window.matchMedia('(max-width: 640px)')
+  syncViewport()
+  mql.addEventListener?.('change', syncViewport)
+  window.addEventListener('resize', syncViewport)
+})
+onBeforeUnmount(() => {
+  mql?.removeEventListener?.('change', syncViewport)
+  window.removeEventListener('resize', syncViewport)
+})
 
 const route = useRoute()
 const router = useRouter()
@@ -304,16 +320,19 @@ watch(() => route.params.id, loadDetail, { immediate: true })
 
 .file-tabs {
   margin-bottom: 12px;
+  overflow-x: auto;
 }
 
 .file-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 18px;
+  align-items: center;
+  gap: 10px 16px;
   margin-top: 12px;
   padding-top: 10px;
   border-top: 1px solid #f1f5f9;
   color: #64748b;
+  word-break: break-all;
 }
 
 .two-col {
@@ -332,6 +351,8 @@ watch(() => route.params.id, loadDetail, { immediate: true })
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   padding: 10px 12px;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
@@ -359,5 +380,9 @@ watch(() => route.params.id, loadDetail, { immediate: true })
 
 @media (max-width: 1100px) {
   .detail-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .two-col { grid-template-columns: 1fr; }
 }
 </style>

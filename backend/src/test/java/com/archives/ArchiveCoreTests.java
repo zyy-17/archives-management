@@ -5,6 +5,7 @@ import com.archives.config.ArchiveProperties;
 import com.archives.dto.ArchiveDtos.StudentRecordItem;
 import com.archives.security.AuthUser;
 import com.archives.security.JwtUtil;
+import com.archives.security.LoginAttemptService;
 import com.archives.service.ExcelExportService;
 import com.archives.service.FileStorageService;
 import com.archives.service.IpRegionService;
@@ -27,14 +28,36 @@ class ArchiveCoreTests {
         props.getJwt().setExpireHours(2);
         JwtUtil jwtUtil = new JwtUtil(props);
 
-        AuthUser orig = new AuthUser(7L, "20907452", "测试学生", "STUDENT");
+        AuthUser orig = new AuthUser(7L, "20907452", "测试学生", "STUDENT", 1);
         String token = jwtUtil.generateToken(orig);
         AuthUser parsed = jwtUtil.parseToken(token);
 
         assertEquals(7L, parsed.id());
         assertEquals("20907452", parsed.username());
         assertEquals("STUDENT", parsed.role());
+        assertEquals(1, parsed.tokenVersion());
         assertFalse(parsed.isAdmin());
+    }
+
+    @Test
+    void loginAttemptServiceShouldLockAfterFiveFailuresAndIsolateKeys() {
+        LoginAttemptService svc = new LoginAttemptService();
+        String u = "test_user_99";
+        String ip = "203.0.113.10";
+        assertEquals(0, svc.remainingLockSeconds(u, ip));
+        for (int i = 1; i < LoginAttemptService.MAX_FAILURES; i++) {
+            assertEquals(0, svc.recordFailure(u, ip));
+        }
+        assertEquals(1, svc.getRemainingAttempts(u, ip));
+        long lockSec = svc.recordFailure(u, ip);
+        assertTrue(lockSec > 0 && lockSec <= LoginAttemptService.LOCK_SECONDS);
+        assertTrue(svc.remainingLockSeconds(u, ip) > 0);
+        // 不同 IP 不受影响
+        assertEquals(0, svc.remainingLockSeconds(u, "203.0.113.11"));
+        // 登录成功后清零
+        svc.recordSuccess(u, ip);
+        assertEquals(0, svc.remainingLockSeconds(u, ip));
+        assertEquals(LoginAttemptService.MAX_FAILURES, svc.getRemainingAttempts(u, ip));
     }
 
     @Test

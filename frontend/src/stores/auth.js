@@ -33,9 +33,17 @@ export const useAuthStore = defineStore('auth', {
       return this.user
     },
     async changePassword(oldPassword, newPassword) {
-      await request.post('/auth/change-password', { oldPassword, newPassword })
-      if (this.user) {
+      const res = await request.post('/auth/change-password', { oldPassword, newPassword })
+      if (res.data?.token) {
+        this.token = res.data.token
+        localStorage.setItem('archives_token', this.token)
+      }
+      if (res.data?.user) {
+        this.user = res.data.user
+      } else if (this.user) {
         this.user.mustChangePwd = false
+      }
+      if (this.user) {
         localStorage.setItem('archives_user', JSON.stringify(this.user))
       }
     },

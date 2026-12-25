@@ -70,7 +70,9 @@ export const STATUS_META = {
 
 export const AUDIT_ACTION_LABEL = {
   LOGIN: '登录',
+  LOGIN_LOCKED: '登录锁定',
   CHANGE_PWD: '修改密码',
+  RESET_PWD: '重置密码',
   UPLOAD: '上传识别',
   UPLOAD_DUPLICATE: '查重拦截',
   OCR_RETRY: '重新识别',

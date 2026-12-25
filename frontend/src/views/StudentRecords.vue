@@ -5,14 +5,14 @@
         <h2 class="page-title">成绩档案</h2>
         <p class="page-subtitle">按学生聚合展示，支持多条件检索与批量导出（当前共 {{ total }} 名学生）</p>
       </div>
-      <div style="display: flex; gap: 10px; flex-wrap: wrap">
+      <div class="header-actions">
         <el-button :loading="exportingExcel" @click="handleExportExcel">
           <el-icon><Document /></el-icon>
-          {{ selectedIds.length ? `导出 Excel（已选 ${selectedIds.length} 人）` : '导出 Excel' }}
+          {{ selectedIds.length ? `导出 Excel (${selectedIds.length})` : '导出 Excel' }}
         </el-button>
         <el-button :loading="exportingZip" @click="handleExportZip">
           <el-icon><FolderOpened /></el-icon>
-          {{ selectedIds.length ? `批量导出 ZIP（已选 ${selectedIds.length} 人）` : '批量导出 ZIP' }}
+          {{ selectedIds.length ? `导出 ZIP (${selectedIds.length})` : '批量导出 ZIP' }}
         </el-button>
         <el-button type="primary" @click="$router.push('/file/upload')">
           <el-icon><UploadFilled /></el-icon>批量上传识别
@@ -22,50 +22,52 @@
 
     <div class="page-card">
       <div class="filter-bar">
-        <el-select v-model="query.college" placeholder="全部学院" clearable style="width: 195px" @change="onCollegeChange">
+        <el-select v-model="query.college" placeholder="全部学院" clearable class="f-college" @change="onCollegeChange">
           <el-option v-for="c in options.colleges" :key="c" :label="c" :value="c" />
         </el-select>
-        <el-select v-model="query.major" placeholder="全部专业" clearable style="width: 185px" @change="search">
+        <el-select v-model="query.major" placeholder="全部专业" clearable class="f-major" @change="search">
           <el-option v-for="m in options.majors" :key="m" :label="m" :value="m" />
         </el-select>
-        <el-select v-model="query.className" placeholder="全部班级" clearable style="width: 120px" @change="search">
+        <el-select v-model="query.className" placeholder="全部班级" clearable class="f-class" @change="search">
           <el-option v-for="c in availableClasses" :key="c" :label="c" :value="c" />
         </el-select>
         <el-input
           v-model="query.keyword"
           placeholder="搜索姓名、学号或档案编号"
           clearable
-          style="width: 220px"
+          class="f-keyword"
           @keyup.enter="search"
           @clear="search"
         />
-        <el-button type="primary" @click="search">查询</el-button>
-        <el-button @click="reset">重置</el-button>
-        <el-button text type="primary" @click="showAdv = !showAdv">
-          {{ showAdv ? '收起高级筛选' : '高级筛选' }}
-          <el-icon style="margin-left: 2px"><ArrowUp v-if="showAdv" /><ArrowDown v-else /></el-icon>
-        </el-button>
+        <div class="f-btns">
+          <el-button type="primary" @click="search">查询</el-button>
+          <el-button @click="reset">重置</el-button>
+          <el-button text type="primary" @click="showAdv = !showAdv">
+            {{ showAdv ? '收起筛选' : '高级筛选' }}
+            <el-icon style="margin-left: 2px"><ArrowUp v-if="showAdv" /><ArrowDown v-else /></el-icon>
+          </el-button>
+        </div>
       </div>
 
       <div v-show="showAdv" class="adv-bar">
-        <el-select v-model="query.enrollYear" placeholder="入学年份" clearable style="width: 120px" @change="search">
+        <el-select v-model="query.enrollYear" placeholder="入学年份" clearable class="f-sm" @change="search">
           <el-option v-for="y in options.enrollYears" :key="y" :label="`${y} 年`" :value="y" />
         </el-select>
-        <el-select v-model="query.complete" placeholder="档案完整度" clearable style="width: 125px" @change="search">
+        <el-select v-model="query.complete" placeholder="档案完整度" clearable class="f-sm" @change="search">
           <el-option label="完整档案" :value="1" />
           <el-option label="缺项档案" :value="0" />
         </el-select>
         <div class="gpa-range">
           <span class="range-label">GPA 区间</span>
-          <el-input-number v-model="query.minGpa" :min="0" :max="5" :step="0.1" :precision="2" placeholder="最低" controls-position="right" style="width: 100px" />
+          <el-input-number v-model="query.minGpa" :min="0" :max="5" :step="0.1" :precision="2" placeholder="最低" controls-position="right" class="f-num" />
           <span class="range-sep">~</span>
-          <el-input-number v-model="query.maxGpa" :min="0" :max="5" :step="0.1" :precision="2" placeholder="最高" controls-position="right" style="width: 100px" />
+          <el-input-number v-model="query.maxGpa" :min="0" :max="5" :step="0.1" :precision="2" placeholder="最高" controls-position="right" class="f-num" />
         </div>
-        <el-select v-model="query.cet4Status" placeholder="CET4 状态" clearable style="width: 130px" @change="search">
+        <el-select v-model="query.cet4Status" placeholder="CET4 状态" clearable class="f-sm" @change="search">
           <el-option label="已通过 (≥425)" value="PASSED" />
           <el-option label="未通过/未考" value="NOT_PASSED" />
         </el-select>
-        <el-select v-model="query.cet6Status" placeholder="CET6 状态" clearable style="width: 130px" @change="search">
+        <el-select v-model="query.cet6Status" placeholder="CET6 状态" clearable class="f-sm" @change="search">
           <el-option label="已通过 (≥425)" value="PASSED" />
           <el-option label="未通过/未考" value="NOT_PASSED" />
         </el-select>
@@ -118,13 +120,25 @@
         <el-table-column prop="archiveCode" label="档案编号" width="140">
           <template #default="{ row }"><span class="mono">{{ row.archiveCode }}</span></template>
         </el-table-column>
-        <el-table-column label="操作" width="235" fixed="right">
+        <el-table-column label="操作" width="160" :fixed="isNarrow ? false : 'right'">
           <template #default="{ row }">
-            <el-button link type="primary" :disabled="!row.latestDocId" @click="$router.push(`/document/detail/${row.latestDocId}`)">查看</el-button>
-            <el-button link type="primary" :disabled="!row.latestFileId" @click="handleDownload(row)">下载</el-button>
-            <el-button link type="success" @click="openSupplement(row)">补充上传</el-button>
-            <el-button link type="warning" @click="openEdit(row)">校对</el-button>
-            <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
+            <div class="row-actions">
+              <el-button link type="primary" :disabled="!row.latestDocId" @click="$router.push(`/document/detail/${row.latestDocId}`)">查看</el-button>
+              <el-button link type="primary" :disabled="!row.latestFileId" @click="handleDownload(row)">下载</el-button>
+              <el-dropdown trigger="click" @command="(cmd) => handleRowCommand(cmd, row)">
+                <el-button link type="info">
+                  更多<el-icon style="margin-left: 2px"><ArrowDown /></el-icon>
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="supplement">补充上传</el-dropdown-item>
+                    <el-dropdown-item command="edit">校对档案</el-dropdown-item>
+                    <el-dropdown-item command="resetPwd">重置密码</el-dropdown-item>
+                    <el-dropdown-item command="delete" divided style="color: #ef4444">删除档案</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -135,7 +149,8 @@
           v-model:current-page="query.pageNum"
           v-model:page-size="query.pageSize"
           :page-sizes="[10, 20, 50, 100]"
-          layout="total, sizes, prev, pager, next"
+          :size="isNarrow ? 'small' : 'default'"
+          :layout="isNarrow ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next'"
           :total="total"
           @size-change="loadList"
           @current-change="loadList"
@@ -144,7 +159,7 @@
     </div>
 
     <!-- 校对/编辑学生信息弹窗 -->
-    <el-dialog v-model="editDialog" title="人工校对学生档案信息" width="600px" destroy-on-close>
+    <el-dialog v-model="editDialog" title="人工校对学生档案信息" width="min(600px, 92vw)" destroy-on-close>
       <el-form :model="editForm" label-width="96px">
         <div class="form-grid">
           <el-form-item label="学号"><el-input :model-value="editTarget?.studentNo" disabled /></el-form-item>
@@ -177,7 +192,7 @@
     </el-dialog>
 
     <!-- 补充上传弹窗 -->
-    <el-dialog v-model="supDialog" :title="`补充上传 · ${supTarget?.name} (${supTarget?.studentNo})`" width="480px" destroy-on-close>
+    <el-dialog v-model="supDialog" :title="`补充上传 · ${supTarget?.name} (${supTarget?.studentNo})`" width="min(480px, 92vw)" destroy-on-close>
       <el-form label-position="top">
         <el-form-item label="材料类型">
           <el-select v-model="supType" style="width: 100%">
@@ -215,10 +230,16 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/utils/request'
 import { downloadAuthorizedFile, downloadAuthorizedUrl } from '@/utils/fileHelper'
+
+const isNarrow = ref(false)
+let mql = null
+function syncViewport() {
+  isNarrow.value = mql ? mql.matches : window.innerWidth <= 768
+}
 
 const loading = ref(false)
 const showAdv = ref(false)
@@ -420,6 +441,23 @@ async function submitSupplement() {
   }
 }
 
+async function handleResetPassword(row) {
+  await ElMessageBox.confirm(
+    `确定将学生“${row.name}（${row.studentNo}）”的登录密码重置为学号吗？重置后该账号在所有设备上的登录状态将立即失效。`,
+    '重置密码确认',
+    { type: 'warning', confirmButtonText: '确定重置', cancelButtonText: '取消' }
+  )
+  await request.post(`/student/${row.studentId}/reset-password`)
+  ElMessage.success('已重置密码为学号，旧设备登录态已失效')
+}
+
+function handleRowCommand(cmd, row) {
+  if (cmd === 'supplement') openSupplement(row)
+  else if (cmd === 'edit') openEdit(row)
+  else if (cmd === 'resetPwd') handleResetPassword(row)
+  else if (cmd === 'delete') handleDelete(row)
+}
+
 async function handleDelete(row) {
   await ElMessageBox.confirm(
     `确定删除学生“${row.name}（${row.studentNo}）”及其全部 ${row.docCount} 份档案文件吗？此操作不可恢复。`,
@@ -432,8 +470,17 @@ async function handleDelete(row) {
 }
 
 onMounted(() => {
+  mql = window.matchMedia('(max-width: 768px)')
+  syncViewport()
+  mql.addEventListener?.('change', syncViewport)
+  window.addEventListener('resize', syncViewport)
   loadOptions()
   loadList()
+})
+
+onBeforeUnmount(() => {
+  mql?.removeEventListener?.('change', syncViewport)
+  window.removeEventListener('resize', syncViewport)
 })
 </script>
 
@@ -443,6 +490,25 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
+}
+
+.f-college { width: 195px; }
+.f-major { width: 185px; }
+.f-class { width: 120px; }
+.f-keyword { width: 220px; }
+.f-sm { width: 130px; }
+.f-num { width: 100px; }
+.f-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .adv-bar {
@@ -461,6 +527,7 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .range-label {
@@ -486,6 +553,8 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-top: 16px;
 }
 
@@ -498,5 +567,44 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 0 14px;
+}
+
+@media (max-width: 768px) {
+  .f-college,
+  .f-major,
+  .f-class,
+  .f-keyword,
+  .f-sm {
+    flex: 1 1 140px;
+    width: auto;
+  }
+
+  .pager {
+    justify-content: center;
+  }
+}
+
+@media (max-width: 640px) {
+  .f-college,
+  .f-major,
+  .f-class,
+  .f-keyword,
+  .f-sm {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .gpa-range {
+    width: 100%;
+  }
+
+  .f-num {
+    flex: 1;
+    width: auto;
+  }
+
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

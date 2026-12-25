@@ -34,6 +34,7 @@ public class JwtUtil {
                 .claim("username", user.username())
                 .claim("realName", user.realName() == null ? "" : user.realName())
                 .claim("role", user.role())
+                .claim("tv", user.tokenVersion())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(exp))
                 .signWith(secretKey)
@@ -50,6 +51,7 @@ public class JwtUtil {
         String username = claims.get("username", String.class);
         String realName = claims.get("realName", String.class);
         String role = claims.get("role", String.class);
-        return new AuthUser(id, username, realName, role);
+        Integer tv = claims.get("tv", Integer.class);
+        return new AuthUser(id, username, realName, role, tv == null ? 1 : tv);
     }
 }

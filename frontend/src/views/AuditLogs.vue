@@ -10,15 +10,15 @@
 
     <div class="page-card">
       <div class="filter-bar">
-        <el-select v-model="query.action" placeholder="全部动作" clearable style="width: 150px" @change="search">
+        <el-select v-model="query.action" placeholder="全部动作" clearable class="f-sel" @change="search">
           <el-option v-for="(label, key) in AUDIT_ACTION_LABEL" :key="key" :label="label" :value="key" />
         </el-select>
-        <el-select v-model="query.role" placeholder="全部角色" clearable style="width: 120px" @change="search">
+        <el-select v-model="query.role" placeholder="全部角色" clearable class="f-sm" @change="search">
           <el-option label="管理员" value="ADMIN" />
           <el-option label="学生" value="STUDENT" />
           <el-option label="未登录" value="ANONYMOUS" />
         </el-select>
-        <el-select v-model="query.result" placeholder="全部结果" clearable style="width: 120px" @change="search">
+        <el-select v-model="query.result" placeholder="全部结果" clearable class="f-sm" @change="search">
           <el-option label="成功" value="SUCCESS" />
           <el-option label="失败" value="FAIL" />
           <el-option label="已拦截" value="BLOCKED" />
@@ -30,19 +30,21 @@
           range-separator="至"
           start-placeholder="开始日期"
           end-placeholder="结束日期"
-          style="width: 240px"
+          class="f-date"
           @change="search"
         />
         <el-input
           v-model="query.keyword"
           placeholder="搜索账号、姓名、IP 或摘要"
           clearable
-          style="width: 220px"
+          class="f-kw"
           @keyup.enter="search"
           @clear="search"
         />
-        <el-button type="primary" @click="search">查询</el-button>
-        <el-button @click="reset">重置</el-button>
+        <div class="f-btns">
+          <el-button type="primary" @click="search">查询</el-button>
+          <el-button @click="reset">重置</el-button>
+        </div>
       </div>
 
       <el-table :data="records" v-loading="loading" stripe style="width: 100%; margin-top: 14px">
@@ -88,7 +90,8 @@
           v-model:current-page="query.pageNum"
           v-model:page-size="query.pageSize"
           :page-sizes="[10, 20, 50, 100]"
-          layout="total, sizes, prev, pager, next"
+          :size="isNarrow ? 'small' : 'default'"
+          :layout="isNarrow ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next'"
           :total="total"
           @size-change="loadList"
           @current-change="loadList"
@@ -99,9 +102,15 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import request from '@/utils/request'
 import { AUDIT_ACTION_LABEL, formatDateTime } from '@/utils/fileHelper'
+
+const isNarrow = ref(false)
+let mql = null
+function syncViewport() {
+  isNarrow.value = mql ? mql.matches : window.innerWidth <= 768
+}
 
 const loading = ref(false)
 const records = ref([])
@@ -136,7 +145,18 @@ function reset() {
   search()
 }
 
-onMounted(loadList)
+onMounted(() => {
+  mql = window.matchMedia('(max-width: 768px)')
+  syncViewport()
+  mql.addEventListener?.('change', syncViewport)
+  window.addEventListener('resize', syncViewport)
+  loadList()
+})
+
+onBeforeUnmount(() => {
+  mql?.removeEventListener?.('change', syncViewport)
+  window.removeEventListener('resize', syncViewport)
+})
 </script>
 
 <style scoped>
@@ -145,6 +165,15 @@ onMounted(loadList)
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
+}
+
+.f-sel { width: 150px; }
+.f-sm { width: 120px; }
+.f-date { width: 240px; }
+.f-kw { width: 220px; }
+.f-btns {
+  display: inline-flex;
+  gap: 8px;
 }
 
 .op-name { font-weight: 500; color: #0f172a; }
@@ -156,5 +185,32 @@ onMounted(loadList)
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+@media (max-width: 768px) {
+  .f-sel,
+  .f-sm,
+  .f-kw {
+    flex: 1 1 140px;
+    width: auto;
+  }
+
+  .f-date {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .pager {
+    justify-content: center;
+  }
+}
+
+@media (max-width: 640px) {
+  .f-sel,
+  .f-sm,
+  .f-kw {
+    flex: 1 1 100%;
+    width: 100%;
+  }
 }
 </style>

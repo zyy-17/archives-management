@@ -95,6 +95,10 @@ public class AuditLogService {
         );
     }
 
+    public String getClientIp() {
+        return resolveClientIp();
+    }
+
     private String resolveClientIp() {
         var attrs = RequestContextHolder.getRequestAttributes();
         if (!(attrs instanceof ServletRequestAttributes sra)) return null;

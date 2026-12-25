@@ -31,9 +31,8 @@ public class AuthController {
     }
 
     @PostMapping("/auth/change-password")
-    public Result<Void> changePassword(@AuthenticationPrincipal AuthUser user,
-                                       @Valid @RequestBody AuthDtos.ChangePasswordRequest req) {
-        authService.changePassword(user, req);
-        return Result.ok();
+    public Result<AuthDtos.LoginResponse> changePassword(@AuthenticationPrincipal AuthUser user,
+                                                         @Valid @RequestBody AuthDtos.ChangePasswordRequest req) {
+        return Result.ok(authService.changePassword(user, req));
     }
 }

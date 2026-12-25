@@ -215,4 +215,24 @@ async function handleLogin() {
   border-radius: 999px;
   background: linear-gradient(90deg, transparent, #6366f1, #a855f7, transparent);
 }
+
+@media (max-width: 480px) {
+  .login-page {
+    padding: 16px;
+  }
+
+  .login-card {
+    padding: 30px 22px 24px;
+    border-radius: 18px;
+  }
+
+  .title {
+    font-size: 22px;
+  }
+
+  .subtitle {
+    margin: 6px 0 22px;
+    font-size: 13px;
+  }
+}
 </style>

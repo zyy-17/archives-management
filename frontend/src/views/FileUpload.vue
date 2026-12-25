@@ -5,8 +5,8 @@
         <h2 class="page-title">上传文档</h2>
         <p class="page-subtitle">本地离线 RapidOCR 自动识别学号、姓名、学院与学业汇总；支持图片、PDF、ZIP 批量上传</p>
       </div>
-      <div style="display: flex; gap: 10px">
-        <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width: 130px" @change="loadUploads">
+      <div class="header-actions">
+        <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width: 126px" @change="loadUploads">
           <el-option label="已归档" value="ARCHIVED" />
           <el-option label="未识别" value="UNRECOGNIZED" />
           <el-option label="识别失败" value="FAILED" />
@@ -23,7 +23,7 @@
           <el-radio-button value="MANUAL">给指定学生上传</el-radio-button>
         </el-radio-group>
 
-        <el-select v-model="docType" style="width: 140px">
+        <el-select v-model="docType" class="m-type">
           <el-option label="成绩单" value="TRANSCRIPT" />
           <el-option label="补充证明" value="SUPPLEMENT" />
           <el-option label="其他材料" value="OTHER" />
@@ -34,7 +34,7 @@
           v-model="selectedStudentId"
           filterable
           placeholder="搜索并选择归档学生"
-          style="width: 260px"
+          class="m-student"
         >
           <el-option
             v-for="s in studentOptions"
@@ -44,7 +44,7 @@
           />
         </el-select>
 
-        <el-input v-model="customTitle" placeholder="自定义标题（可选）" style="width: 200px" clearable />
+        <el-input v-model="customTitle" placeholder="自定义标题（可选）" class="m-title" clearable />
       </div>
 
       <p class="mode-tip">
@@ -120,7 +120,7 @@
         <el-table-column label="时间" width="160">
           <template #default="{ row }"><span class="mono muted">{{ formatDateTime(row.createdAt) }}</span></template>
         </el-table-column>
-        <el-table-column label="操作" width="215" fixed="right">
+        <el-table-column label="操作" width="215" :fixed="isNarrow ? false : 'right'">
           <template #default="{ row }">
             <el-button link type="primary" @click="$router.push(`/document/detail/${row.docId}`)">查看</el-button>
             <el-button
@@ -141,7 +141,7 @@
       </el-table>
     </div>
 
-    <el-dialog v-model="assignDialog" title="手动指定归档学生" width="520px" destroy-on-close>
+    <el-dialog v-model="assignDialog" title="手动指定归档学生" width="min(520px, 92vw)" destroy-on-close>
       <el-radio-group v-model="assignMode" style="margin-bottom: 16px">
         <el-radio value="existing">选择已有学生</el-radio>
         <el-radio value="new">新建学生档案并归档</el-radio>
@@ -178,10 +178,16 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/utils/request'
 import { STATUS_META, formatDateTime } from '@/utils/fileHelper'
+
+const isNarrow = ref(false)
+let mql = null
+function syncViewport() {
+  isNarrow.value = mql ? mql.matches : window.innerWidth <= 768
+}
 
 const mode = ref('AUTO_OCR')
 const docType = ref('TRANSCRIPT')
@@ -290,8 +296,17 @@ async function handleDelete(row) {
 }
 
 onMounted(() => {
+  mql = window.matchMedia('(max-width: 768px)')
+  syncViewport()
+  mql.addEventListener?.('change', syncViewport)
+  window.addEventListener('resize', syncViewport)
   loadOptions()
   loadUploads()
+})
+
+onBeforeUnmount(() => {
+  mql?.removeEventListener?.('change', syncViewport)
+  window.removeEventListener('resize', syncViewport)
 })
 </script>
 
@@ -302,6 +317,10 @@ onMounted(() => {
   gap: 12px;
   align-items: center;
 }
+
+.m-type { width: 140px; }
+.m-student { width: 260px; }
+.m-title { width: 200px; }
 
 .mode-tip {
   margin: 10px 0 14px;
@@ -318,6 +337,8 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-top: 14px;
 }
 
@@ -335,4 +356,23 @@ onMounted(() => {
 .conf-hi { color: #059669; font-weight: 600; }
 .conf-low { color: #d97706; font-weight: 600; }
 .muted { color: #64748b; font-size: 12px; }
+
+@media (max-width: 640px) {
+  .m-type,
+  .m-student,
+  .m-title {
+    width: 100%;
+  }
+
+  .upload-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .upload-actions > div {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+}
 </style>

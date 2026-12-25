@@ -121,4 +121,11 @@ public class StudentController {
         archiveService.deleteStudent(id, user);
         return Result.ok();
     }
+
+    @PostMapping("/student/{id}/reset-password")
+    public Result<Void> resetStudentPassword(@PathVariable Long id,
+                                             @AuthenticationPrincipal AuthUser user) {
+        archiveService.resetStudentPassword(id, user);
+        return Result.ok();
+    }
 }

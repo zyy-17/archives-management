@@ -28,6 +28,7 @@ public class DataInitializer implements ApplicationRunner {
             admin.setRealName("管理员");
             admin.setRole("ADMIN");
             admin.setMustChangePwd(0);
+            admin.setTokenVersion(1);
             admin.setStatus(1);
             userMapper.insert(admin);
             log.info("Initialized default admin user (admin / admin).");

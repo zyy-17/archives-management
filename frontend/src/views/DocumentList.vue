@@ -15,12 +15,14 @@
           v-model="keyword"
           placeholder="搜索档案编号或文档标题"
           clearable
-          style="width: 280px"
+          class="f-kw"
           @keyup.enter="search"
           @clear="search"
         />
-        <el-button type="primary" @click="search">搜索</el-button>
-        <el-button @click="reset">重置</el-button>
+        <div class="f-btns">
+          <el-button type="primary" @click="search">搜索</el-button>
+          <el-button @click="reset">重置</el-button>
+        </div>
       </div>
 
       <el-table :data="records" v-loading="loading" stripe style="width: 100%; margin-top: 14px">
@@ -45,7 +47,7 @@
         <el-table-column label="归档/上传时间" width="180">
           <template #default="{ row }"><span class="mono">{{ formatDateTime(row.uploadedAt) }}</span></template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="130" :fixed="isNarrow ? false : 'right'">
           <template #default="{ row }">
             <el-button link type="primary" @click="$router.push(`/document/detail/${row.docId}`)">查看</el-button>
             <el-button
@@ -63,7 +65,8 @@
           v-model:current-page="pageNum"
           v-model:page-size="pageSize"
           :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
+          :size="isNarrow ? 'small' : 'default'"
+          :layout="isNarrow ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next'"
           :total="total"
           @size-change="loadList"
           @current-change="loadList"
@@ -74,10 +77,16 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import request from '@/utils/request'
 import { useAuthStore } from '@/stores/auth'
 import { DOC_TYPE_LABEL, STATUS_META, downloadAuthorizedFile, formatDateTime } from '@/utils/fileHelper'
+
+const isNarrow = ref(false)
+let mql = null
+function syncViewport() {
+  isNarrow.value = mql ? mql.matches : window.innerWidth <= 768
+}
 
 const auth = useAuthStore()
 const loading = ref(false)
@@ -110,19 +119,47 @@ function reset() {
   search()
 }
 
-onMounted(loadList)
+onMounted(() => {
+  mql = window.matchMedia('(max-width: 768px)')
+  syncViewport()
+  mql.addEventListener?.('change', syncViewport)
+  window.addEventListener('resize', syncViewport)
+  loadList()
+})
+
+onBeforeUnmount(() => {
+  mql?.removeEventListener?.('change', syncViewport)
+  window.removeEventListener('resize', syncViewport)
+})
 </script>
 
 <style scoped>
 .filter-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   align-items: center;
+}
+
+.f-kw { width: 280px; }
+.f-btns {
+  display: inline-flex;
+  gap: 8px;
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+@media (max-width: 640px) {
+  .f-kw {
+    width: 100%;
+  }
+
+  .pager {
+    justify-content: center;
+  }
 }
 </style>

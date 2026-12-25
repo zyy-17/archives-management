@@ -5,7 +5,7 @@
         <h2 class="page-title">档案总览</h2>
         <p class="page-subtitle">实时聚合自 MySQL 数据库的学生成绩单归档统计与动态</p>
       </div>
-      <div style="display: flex; gap: 10px">
+      <div class="header-actions">
         <el-button @click="loadStats">
           <el-icon><Refresh /></el-icon>刷新
         </el-button>
@@ -44,7 +44,7 @@
       <div class="page-card">
         <div class="card-head">
           <h3>{{ chartDim === 'major' ? '各专业学生规模' : '各学院学生规模' }}</h3>
-          <div style="display: flex; align-items: center; gap: 10px">
+          <div class="card-head-tools">
             <el-radio-group v-model="chartDim" size="small" @change="renderCharts">
               <el-radio-button value="major">专业</el-radio-button>
               <el-radio-button value="college">学院</el-radio-button>
@@ -279,7 +279,15 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   margin-bottom: 12px;
+}
+
+.card-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .card-head h3 {
@@ -301,7 +309,8 @@ onBeforeUnmount(() => {
 .recent-item {
   display: flex;
   align-items: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
   padding: 12px 10px;
   border-bottom: 1px solid #f1f5f9;
   border-radius: 8px;
@@ -312,14 +321,46 @@ onBeforeUnmount(() => {
 .recent-item:hover { background: #f8fafc; }
 .recent-item:last-child { border-bottom: none; }
 
-.recent-main { flex: 1; min-width: 0; }
+.recent-main { flex: 1; min-width: 160px; }
 .recent-name { font-size: 14px; font-weight: 600; color: #0f172a; }
 .recent-no { margin-left: 8px; color: #64748b; font-weight: 400; }
-.recent-meta { font-size: 12px; color: #64748b; margin-top: 2px; }
+.recent-meta { font-size: 12px; color: #64748b; margin-top: 2px; word-break: break-word; }
 .recent-time { color: #94a3b8; }
 
 @media (max-width: 1100px) {
-  .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .charts-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .kpi-grid {
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .kpi-card {
+    padding: 13px 14px;
+    border-radius: 12px;
+  }
+
+  .kpi-value {
+    font-size: 22px;
+    margin: 6px 0 4px;
+  }
+
+  .kpi-hint {
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  .chart-box {
+    height: 240px;
+  }
+
+  .recent-time {
+    width: 100%;
+    padding-left: 48px;
+    font-size: 11.5px;
+  }
 }
 </style>
