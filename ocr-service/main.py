@@ -11,7 +11,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from PIL import Image
 from rapidocr_onnxruntime import RapidOCR
 
-from parser import parse_transcript_image
+from parser import parse_transcript_image, parse_transcript_pdf_bytes
 
 app = FastAPI(title="Archives Local RapidOCR Service", version="1.0.0")
 
@@ -55,6 +55,18 @@ def ocr_transcript(file: UploadFile = File(...)) -> dict[str, Any]:
     data = file.file.read()
     if not data:
         raise HTTPException(status_code=400, detail="上传文件为空")
+
+    is_pdf = filename.lower().endswith(".pdf") or data[:5] == b"%PDF-"
+    if is_pdf:
+        try:
+            native_res = parse_transcript_pdf_bytes(data)
+            if native_res is not None:
+                native_res["filename"] = filename
+                return native_res
+        except Exception:
+            # 原生文本/表格直抽异常时平滑回退到图像渲染 + OCR
+            pass
+
     try:
         img = _load_image_from_bytes(data, filename)
     except Exception as exc:

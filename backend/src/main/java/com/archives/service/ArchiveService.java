@@ -246,10 +246,10 @@ public class ArchiveService {
             doc.setOcrConfidence(ocr.getConfidence());
 
             var parsed = ocr.getParsed();
-            if (!ocr.isOk() || parsed == null || isBlank(parsed.getStudentNo())) {
+            if (!ocr.isOk() || parsed == null || isBlank(parsed.getStudentNo()) || isBlank(parsed.getName())) {
                 doc.setStatus("UNRECOGNIZED");
                 String warn = (ocr.getWarnings() == null || ocr.getWarnings().isEmpty())
-                        ? "未识别出学号，请手动指定学生或重试"
+                        ? "未完整识别出学号和姓名，请人工核对或指定学生"
                         : String.join("；", ocr.getWarnings());
                 doc.setRemark(truncate(warn, 480));
                 docMapper.updateById(doc);
