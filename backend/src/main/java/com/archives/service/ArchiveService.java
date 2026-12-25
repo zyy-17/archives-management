@@ -24,15 +24,19 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
@@ -100,16 +104,33 @@ public class ArchiveService {
         return results;
     }
 
-    private List<UploadItemView> handleZipUpload(MultipartFile zipFile,
-                                                 String mode,
-                                                 String docType,
-                                                 StudentProfile targetStudent,
-                                                 String title,
-                                                 AuthUser operator) {
-        List<UploadItemView> out = new ArrayList<>();
+    public record ExtractedZipEntry(String name, byte[] bytes) {}
+
+    public static List<ExtractedZipEntry> extractZipEntries(byte[] zipBytes,
+                                                              int maxEntries,
+                                                              long maxSingleBytes,
+                                                              long maxTotalBytes) {
+        try {
+            return extractZipEntriesWithCharset(zipBytes, StandardCharsets.UTF_8, maxEntries, maxSingleBytes, maxTotalBytes);
+        } catch (IllegalArgumentException | ZipException utf8Ex) {
+            log.info("ZIP read failed with UTF-8 ({}), retrying with GBK", utf8Ex.getMessage());
+            try {
+                return extractZipEntriesWithCharset(zipBytes, Charset.forName("GBK"), maxEntries, maxSingleBytes, maxTotalBytes);
+            } catch (IllegalArgumentException | ZipException gbkEx) {
+                throw new BizException("ZIP 文件解析失败或文件名编码无法识别，请使用 UTF-8 或 GBK 重新压缩后上传");
+            }
+        }
+    }
+
+    private static List<ExtractedZipEntry> extractZipEntriesWithCharset(byte[] zipBytes,
+                                                                        Charset charset,
+                                                                        int maxEntries,
+                                                                        long maxSingleBytes,
+                                                                        long maxTotalBytes) throws ZipException {
+        List<ExtractedZipEntry> entries = new ArrayList<>();
         int entryCount = 0;
         long totalBytes = 0;
-        try (ZipInputStream zis = new ZipInputStream(zipFile.getInputStream())) {
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes), charset)) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
                 if (entry.isDirectory()) continue;
@@ -117,29 +138,74 @@ public class ArchiveService {
                 if (rawName.startsWith("__MACOSX/") || rawName.endsWith(".DS_Store")) continue;
 
                 entryCount++;
-                if (entryCount > properties.getMaxZipEntries()) {
-                    throw new BizException("ZIP 内文件数量超过上限（最多 " + properties.getMaxZipEntries() + " 个）");
+                if (entryCount > maxEntries) {
+                    throw new BizException("ZIP 内文件数量超过上限（最多 " + maxEntries + " 个）");
                 }
                 String safeName = FileStorageService.sanitizeZipEntryName(rawName);
-                String ext = storageService.extractExt(safeName);
+                int dot = safeName.lastIndexOf('.');
+                String ext = dot < 0 ? "" : safeName.substring(dot + 1).toLowerCase(Locale.ROOT);
                 if (!FileStorageService.ALLOWED_EXTS.contains(ext)) {
                     log.debug("Skip unsupported file in zip: {}", safeName);
                     continue;
                 }
-                byte[] bytes = FileStorageService.readLimited(zis, properties.getMaxSingleFileBytes(), safeName);
+                byte[] bytes;
+                try {
+                    bytes = FileStorageService.readLimited(zis, maxSingleBytes, safeName);
+                } catch (ZipException ze) {
+                    log.warn("Skip corrupted zip entry {}: {}", safeName, ze.getMessage());
+                    continue;
+                }
                 totalBytes += bytes.length;
-                if (totalBytes > properties.getMaxZipTotalBytes()) {
+                if (totalBytes > maxTotalBytes) {
                     throw new BizException("ZIP 解压总大小超过限制");
                 }
-                out.add(handleSingleFile(bytes, safeName, mode, docType, targetStudent, title, operator));
+                entries.add(new ExtractedZipEntry(safeName, bytes));
             }
-        } catch (BizException e) {
+        } catch (BizException | IllegalArgumentException | ZipException e) {
             throw e;
         } catch (IOException e) {
             throw new BizException("ZIP 文件解析失败: " + e.getMessage());
         }
-        if (out.isEmpty()) {
+        return entries;
+    }
+
+    private List<UploadItemView> handleZipUpload(MultipartFile zipFile,
+                                                 String mode,
+                                                 String docType,
+                                                 StudentProfile targetStudent,
+                                                 String title,
+                                                 AuthUser operator) {
+        byte[] zipBytes;
+        try {
+            zipBytes = zipFile.getBytes();
+        } catch (IOException e) {
+            throw new BizException("读取 ZIP 文件失败: " + e.getMessage());
+        }
+        List<ExtractedZipEntry> entries = extractZipEntries(
+                zipBytes,
+                properties.getMaxZipEntries(),
+                properties.getMaxSingleFileBytes(),
+                properties.getMaxZipTotalBytes()
+        );
+        if (entries.isEmpty()) {
             throw new BizException("ZIP 中未找到支持的档案文件（JPG/PNG/WEBP/PDF）");
+        }
+
+        List<UploadItemView> out = new ArrayList<>();
+        for (ExtractedZipEntry entry : entries) {
+            try {
+                out.add(handleSingleFile(entry.bytes(), entry.name(), mode, docType, targetStudent, title, operator));
+            } catch (Exception e) {
+                log.warn("Failed processing zip entry {}: {}", entry.name(), e.getMessage());
+                UploadItemView failed = new UploadItemView();
+                failed.setOriginalName(entry.name());
+                failed.setStatus("FAILED");
+                failed.setSourceMode(mode);
+                failed.setDocType(docType);
+                failed.setRemark(truncate("处理失败: " + e.getMessage(), 480));
+                failed.setCreatedAt(LocalDateTime.now());
+                out.add(failed);
+            }
         }
         return out;
     }
@@ -355,6 +421,11 @@ public class ArchiveService {
                 file.getExt());
         file.setDisplayName(displayName);
         fileMapper.updateById(file);
+
+        // 显式刷新学生档案更新时间，确保老学生补充上传/新传档案后排到列表最前
+        studentMapper.update(null, new LambdaUpdateWrapper<StudentProfile>()
+                .eq(StudentProfile::getId, student.getId())
+                .set(StudentProfile::getUpdatedAt, LocalDateTime.now()));
     }
 
     @Transactional
@@ -431,7 +502,7 @@ public class ArchiveService {
                                                                  Integer complete,
                                                                  List<Long> studentIds) {
         LambdaQueryWrapper<StudentProfile> qw = new LambdaQueryWrapper<StudentProfile>()
-                .orderByAsc(StudentProfile::getStudentNo);
+                .orderByDesc(StudentProfile::getUpdatedAt, StudentProfile::getId);
         if (studentIds != null && !studentIds.isEmpty()) {
             qw.in(StudentProfile::getId, studentIds);
             return qw;
@@ -712,6 +783,7 @@ public class ArchiveService {
         s.setCet6Score(req.getCet6Score());
         s.setPeScore(req.getPeScore());
         s.setArchiveComplete(isComplete(s) ? 1 : 0);
+        s.setUpdatedAt(LocalDateTime.now());
         studentMapper.updateById(s);
 
         if (s.getUserId() != null) {
@@ -946,6 +1018,9 @@ public class ArchiveService {
         } else {
             doc.setRemark("人工校对已保存（" + operator.username() + "）");
             docMapper.updateById(doc);
+            studentMapper.update(null, new LambdaUpdateWrapper<StudentProfile>()
+                    .eq(StudentProfile::getId, student.getId())
+                    .set(StudentProfile::getUpdatedAt, LocalDateTime.now()));
         }
         auditLogService.record(operator, "PROOFREAD", "DOCUMENT", String.valueOf(docId),
                 "保存人工校对：" + student.getStudentNo() + " " + student.getName(), "SUCCESS");

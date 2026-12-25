@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h2 class="page-title">成绩档案</h2>
-        <p class="page-subtitle">按学生聚合展示，支持多条件检索与批量导出（当前共 {{ total }} 名学生）</p>
+        <p class="page-subtitle">按最新更新/上传倒序展示，支持多条件检索与批量导出（当前共 {{ total }} 名学生）</p>
       </div>
       <div class="header-actions">
         <el-button :loading="exportingExcel" @click="handleExportExcel">

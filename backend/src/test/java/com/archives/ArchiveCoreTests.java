@@ -6,6 +6,7 @@ import com.archives.dto.ArchiveDtos.StudentRecordItem;
 import com.archives.security.AuthUser;
 import com.archives.security.JwtUtil;
 import com.archives.security.LoginAttemptService;
+import com.archives.service.ArchiveService;
 import com.archives.service.ExcelExportService;
 import com.archives.service.FileStorageService;
 import com.archives.service.IpRegionService;
@@ -13,9 +14,13 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -66,6 +71,27 @@ class ArchiveCoreTests {
         assertThrows(BizException.class, () -> FileStorageService.sanitizeZipEntryName("/etc/passwd"));
         assertThrows(BizException.class, () -> FileStorageService.sanitizeZipEntryName("C:\\win\\a.jpg"));
         assertEquals("10295461.jpg", FileStorageService.sanitizeZipEntryName("folder/10295461.jpg"));
+    }
+
+    @Test
+    void zipExtractShouldSupportGbkAndUtf8ChineseNames() throws Exception {
+        for (Charset cs : List.of(Charset.forName("GBK"), StandardCharsets.UTF_8)) {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (ZipOutputStream zos = new ZipOutputStream(baos, cs)) {
+                zos.putNextEntry(new ZipEntry("yu/"));
+                zos.closeEntry();
+                zos.putNextEntry(new ZipEntry("yu/学生成绩单.pdf"));
+                zos.write("%PDF-1.4-a".getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+                zos.putNextEntry(new ZipEntry("yu/学生成绩单1.pdf"));
+                zos.write("%PDF-1.4-b".getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+            var entries = ArchiveService.extractZipEntries(baos.toByteArray(), 10, 1024 * 1024, 5 * 1024 * 1024);
+            assertEquals(2, entries.size(), "charset=" + cs.name());
+            assertEquals("学生成绩单.pdf", entries.get(0).name());
+            assertEquals("学生成绩单1.pdf", entries.get(1).name());
+        }
     }
 
     @Test
