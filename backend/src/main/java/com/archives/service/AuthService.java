@@ -20,19 +20,23 @@ public class AuthService {
     private final StudentProfileMapper studentMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
+    private final AuditLogService auditLogService;
 
     public AuthDtos.LoginResponse login(AuthDtos.LoginRequest req) {
         String username = req.getUsername().trim();
         SysUser user = userMapper.selectOne(new LambdaQueryWrapper<SysUser>()
                 .eq(SysUser::getUsername, username));
         if (user == null || !passwordEncoder.matches(req.getPassword(), user.getPasswordHash())) {
+            auditLogService.recordRaw(null, username, "", "ANONYMOUS", "LOGIN", "USER", username, "登录失败：用户名或密码错误", "FAIL");
             throw new BizException(401, "用户名或密码错误");
         }
         if (user.getStatus() == null || user.getStatus() != 1) {
+            auditLogService.recordRaw(user.getId(), user.getUsername(), user.getRealName(), user.getRole(), "LOGIN", "USER", user.getUsername(), "登录失败：账号已被禁用", "BLOCKED");
             throw new BizException(403, "账号已被禁用，请联系管理员");
         }
 
         AuthUser principal = new AuthUser(user.getId(), user.getUsername(), user.getRealName(), user.getRole());
+        auditLogService.record(principal, "LOGIN", "USER", user.getUsername(), "登录成功", "SUCCESS");
         AuthDtos.LoginResponse resp = new AuthDtos.LoginResponse();
         resp.setToken(jwtUtil.generateToken(principal));
         resp.setUser(buildUserInfo(user));
@@ -61,6 +65,7 @@ public class AuthService {
         user.setPasswordHash(passwordEncoder.encode(req.getNewPassword()));
         user.setMustChangePwd(0);
         userMapper.updateById(user);
+        auditLogService.record(authUser, "CHANGE_PWD", "USER", authUser.username(), "修改登录密码成功", "SUCCESS");
     }
 
     private AuthDtos.UserInfo buildUserInfo(SysUser user) {

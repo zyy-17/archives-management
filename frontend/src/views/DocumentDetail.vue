@@ -45,7 +45,26 @@
           <span>原文件：{{ activeFile.originalName }}</span>
           <span>大小：{{ formatBytes(activeFile.fileSize) }}</span>
           <span v-if="activeFile.sha256">SHA-256：{{ activeFile.sha256.slice(0, 16) }}…</span>
+          <el-button size="small" type="primary" plain :loading="verifying" @click="verifyIntegrity">
+            <el-icon><CircleCheck /></el-icon>完整性核验
+          </el-button>
         </div>
+
+        <el-alert
+          v-if="verifyResult"
+          :type="verifyResult.verified ? 'success' : 'error'"
+          show-icon
+          :closable="true"
+          style="margin-top: 10px"
+          @close="verifyResult = null"
+        >
+          <template #title>{{ verifyResult.message }}</template>
+          <div class="mono" style="font-size: 11.5px; word-break: break-all; margin-top: 4px">
+            <div>入库哈希：{{ verifyResult.storedSha256 || '-' }}</div>
+            <div>实时哈希：{{ verifyResult.actualSha256 || '-' }}</div>
+            <div>核验时间：{{ formatDateTime(verifyResult.checkedAt) }}</div>
+          </div>
+        </el-alert>
       </div>
 
       <!-- 右侧：结构化元数据 + OCR 校对 -->
@@ -157,6 +176,8 @@ const auth = useAuthStore()
 
 const loading = ref(false)
 const saving = ref(false)
+const verifying = ref(false)
+const verifyResult = ref(null)
 const detail = ref(null)
 const activeFileId = ref(null)
 const form = reactive({})
@@ -237,6 +258,20 @@ function goBack() {
   else router.push(auth.isAdmin ? '/student/records' : '/document/list')
 }
 
+async function verifyIntegrity() {
+  if (!activeFile.value?.id) return
+  verifying.value = true
+  try {
+    const res = await request.get(`/file/${activeFile.value.id}/verify`)
+    verifyResult.value = res.data
+    if (res.data.verified) ElMessage.success('防篡改完整性核验通过')
+    else ElMessage.error('警告：文件哈希与入库记录不一致！')
+  } finally {
+    verifying.value = false
+  }
+}
+
+watch(() => activeFileId.value, () => { verifyResult.value = null })
 watch(() => route.params.id, loadDetail, { immediate: true })
 </script>
 

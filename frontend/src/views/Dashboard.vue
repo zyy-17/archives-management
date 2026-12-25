@@ -43,8 +43,14 @@
     <div class="charts-grid">
       <div class="page-card">
         <div class="card-head">
-          <h3>各学院学生规模</h3>
-          <el-link type="primary" @click="$router.push('/student/records')">查看明细</el-link>
+          <h3>{{ chartDim === 'major' ? '各专业学生规模' : '各学院学生规模' }}</h3>
+          <div style="display: flex; align-items: center; gap: 10px">
+            <el-radio-group v-model="chartDim" size="small" @change="renderCharts">
+              <el-radio-button value="major">专业</el-radio-button>
+              <el-radio-button value="college">学院</el-radio-button>
+            </el-radio-group>
+            <el-link type="primary" @click="$router.push('/student/records')">查看明细</el-link>
+          </div>
         </div>
         <div ref="collegeChartEl" class="chart-box" />
       </div>
@@ -98,10 +104,21 @@ import request from '@/utils/request'
 import { DOC_TYPE_LABEL, STATUS_META, formatDateTime } from '@/utils/fileHelper'
 
 const loading = ref(false)
+const chartDim = ref('major')
 const collegeChartEl = ref()
 const statusChartEl = ref()
 let collegeChart = null
 let statusChart = null
+
+const PALETTE = [
+  ['#6366f1', '#4f46e5'],
+  ['#0ea5e9', '#0284c7'],
+  ['#10b981', '#059669'],
+  ['#8b5cf6', '#7c3aed'],
+  ['#f59e0b', '#d97706'],
+  ['#ec4899', '#db2777'],
+  ['#14b8a6', '#0d9488']
+]
 
 const stats = reactive({
   totalStudents: 0,
@@ -114,6 +131,7 @@ const stats = reactive({
   failedCount: 0,
   archivedDocCount: 0,
   collegeDistribution: [],
+  majorDistribution: [],
   recentRecords: []
 })
 
@@ -122,34 +140,42 @@ const todoTotal = computed(() => stats.pendingCount + stats.unrecognizedCount + 
 function renderCharts() {
   if (collegeChartEl.value) {
     if (!collegeChart) collegeChart = echarts.init(collegeChartEl.value)
-    const names = stats.collegeDistribution.map((i) => i.name.replace('学院', ''))
-    const values = stats.collegeDistribution.map((i) => i.count)
+    const source = chartDim.value === 'major' ? stats.majorDistribution : stats.collegeDistribution
+    const names = source.map((i) => chartDim.value === 'major' ? i.name : i.name.replace('学院', ''))
+    const values = source.map((i, idx) => ({
+      value: i.count,
+      itemStyle: {
+        borderRadius: [8, 8, 0, 0],
+        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+          { offset: 0, color: PALETTE[idx % PALETTE.length][0] },
+          { offset: 1, color: PALETTE[idx % PALETTE.length][1] }
+        ])
+      }
+    }))
     collegeChart.setOption({
       tooltip: { trigger: 'axis' },
-      grid: { left: 42, right: 20, top: 24, bottom: 42 },
+      grid: { left: 42, right: 20, top: 24, bottom: names.length > 4 ? 58 : 42 },
       xAxis: {
         type: 'category',
         data: names.length ? names : ['暂无数据'],
-        axisLabel: { color: '#475569', interval: 0, rotate: names.length > 5 ? 18 : 0 }
+        axisLabel: {
+          color: '#475569',
+          interval: 0,
+          rotate: names.length > 4 ? 18 : 0,
+          formatter: (val) => (val.length > 8 ? val.slice(0, 7) + '…' : val)
+        }
       },
       yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#f1f5f9' } } },
       series: [
         {
           name: '学生数',
           type: 'bar',
-          barMaxWidth: 42,
+          barMaxWidth: 46,
           data: values.length ? values : [0],
-          itemStyle: {
-            borderRadius: [8, 8, 0, 0],
-            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: '#6366f1' },
-              { offset: 1, color: '#4f46e5' }
-            ])
-          },
-          label: { show: true, position: 'top', color: '#334155' }
+          label: { show: true, position: 'top', color: '#334155', fontWeight: 600 }
         }
       ]
-    })
+    }, true)
   }
 
   if (statusChartEl.value) {

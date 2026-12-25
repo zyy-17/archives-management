@@ -45,8 +45,6 @@
       </el-form>
 
       <div class="demo-tip">
-        <span>默认管理员：</span><code>admin / admin</code>
-        <span class="sep">|</span>
         <span>已建档学生：</span><code>学号 / 学号</code>
       </div>
       <div class="card-bar" />

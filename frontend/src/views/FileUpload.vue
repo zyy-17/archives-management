@@ -225,8 +225,16 @@ async function startUpload() {
   try {
     const res = await request.post('/file/upload', fd)
     const ok = res.data.filter((i) => i.status === 'ARCHIVED').length
-    const fail = res.data.length - ok
-    ElMessage.success(`处理完成：已归档 ${ok} 份${fail ? `，待处理/异常 ${fail} 份` : ''}`)
+    const dup = res.data.filter((i) => i.status === 'DUPLICATE').length
+    const fail = res.data.length - ok - dup
+    if (dup > 0 && ok === 0 && fail === 0) {
+      ElMessage.warning(res.data[0].remark || `检测到 ${dup} 份重复文件，已全部拦截`)
+    } else {
+      const parts = [`已归档 ${ok} 份`]
+      if (dup) parts.push(`重复已拦截 ${dup} 份`)
+      if (fail) parts.push(`待处理/异常 ${fail} 份`)
+      ElMessage.success(`处理完成：${parts.join('，')}`)
+    }
     pendingFiles.value = []
     await Promise.all([loadUploads(), loadOptions()])
   } finally {

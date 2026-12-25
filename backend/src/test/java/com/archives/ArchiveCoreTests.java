@@ -2,12 +2,18 @@ package com.archives;
 
 import com.archives.common.BizException;
 import com.archives.config.ArchiveProperties;
+import com.archives.dto.ArchiveDtos.StudentRecordItem;
 import com.archives.security.AuthUser;
 import com.archives.security.JwtUtil;
+import com.archives.service.ExcelExportService;
 import com.archives.service.FileStorageService;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -44,5 +50,28 @@ class ArchiveCoreTests {
         String h2 = FileStorageService.sha256Hex("hello".getBytes(StandardCharsets.UTF_8));
         assertEquals(64, h1.length());
         assertEquals(h1, h2);
+    }
+
+    @Test
+    void excelExportShouldProduceReadableXlsx() throws Exception {
+        StudentRecordItem item = new StudentRecordItem();
+        item.setArchiveCode("ARC-10000001");
+        item.setStudentNo("10000001");
+        item.setName("测试同学");
+        item.setCollege("计算机科学与技术学院");
+        item.setMajor("软件工程");
+        item.setGpa(new BigDecimal("3.80"));
+        item.setCet4Score(560);
+        item.setArchiveComplete(true);
+        item.setFileCount(1);
+
+        ExcelExportService svc = new ExcelExportService();
+        byte[] bytes = svc.exportStudentSummary(List.of(item));
+        assertTrue(bytes.length > 1000);
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            assertEquals("学生档案汇总", wb.getSheetName(0));
+            assertEquals("10000001", wb.getSheetAt(0).getRow(1).getCell(1).getStringCellValue());
+            assertEquals("完整", wb.getSheetAt(0).getRow(1).getCell(16).getStringCellValue());
+        }
     }
 }

@@ -30,6 +30,12 @@
             <el-icon><Document /></el-icon>
             <span>文档列表</span>
           </router-link>
+
+          <div class="nav-group-label">安全审计</div>
+          <router-link to="/audit/logs" class="nav-item" active-class="is-active">
+            <el-icon><List /></el-icon>
+            <span>操作日志</span>
+          </router-link>
         </template>
 
         <template v-else>

@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -33,6 +34,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 @Slf4j
 @Service
@@ -40,6 +42,7 @@ import java.util.zip.ZipInputStream;
 public class ArchiveService {
     private static final DateTimeFormatter WATERMARK_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final Set<String> VALID_DOC_TYPES = Set.of("TRANSCRIPT", "SUPPLEMENT", "OTHER");
+    private static final int MAX_EXPORT_COUNT = 200;
 
     private final SysUserMapper userMapper;
     private final StudentProfileMapper studentMapper;
@@ -50,8 +53,10 @@ public class ArchiveService {
     private final ArchiveProperties properties;
     private final PasswordEncoder passwordEncoder;
     private final ObjectMapper objectMapper;
+    private final AuditLogService auditLogService;
+    private final ExcelExportService excelExportService;
 
-    // ====================== 上传与 OCR 归档 ======================
+    // ====================== 上传与 OCR 归档（含 SHA-256 重复拦截） ======================
 
     public List<UploadItemView> uploadFiles(MultipartFile[] files,
                                             String mode,
@@ -109,7 +114,6 @@ public class ArchiveService {
             while ((entry = zis.getNextEntry()) != null) {
                 if (entry.isDirectory()) continue;
                 String rawName = entry.getName();
-                // 跳过 macOS 元数据垃圾条目
                 if (rawName.startsWith("__MACOSX/") || rawName.endsWith(".DS_Store")) continue;
 
                 entryCount++;
@@ -147,6 +151,40 @@ public class ArchiveService {
                                             StudentProfile targetStudent,
                                             String customTitle,
                                             AuthUser operator) {
+        // 存盘前计算 SHA-256，命中库内已有文件直接拦截跳过
+        String sha256 = FileStorageService.sha256Hex(bytes);
+        ArchiveFile existingFile = fileMapper.selectOne(new LambdaQueryWrapper<ArchiveFile>()
+                .eq(ArchiveFile::getSha256, sha256)
+                .last("LIMIT 1"));
+        if (existingFile != null) {
+            ArchiveDocument existingDoc = docMapper.selectById(existingFile.getDocumentId());
+            StudentProfile existingStudent = (existingDoc != null && existingDoc.getStudentId() != null)
+                    ? studentMapper.selectById(existingDoc.getStudentId()) : null;
+            String ownerDesc = existingStudent != null
+                    ? String.format("学号 %s（%s）", existingStudent.getStudentNo(), existingStudent.getName())
+                    : String.format("文档 #%s", existingFile.getDocumentId());
+            String remark = "文件重复：与库中 " + ownerDesc + " 的档案文件（SHA-256 一致）完全相同，已拦截入库";
+            auditLogService.record(operator, "UPLOAD_DUPLICATE", "FILE", String.valueOf(existingFile.getId()),
+                    originalName + " -> " + remark, "BLOCKED");
+
+            UploadItemView dup = new UploadItemView();
+            dup.setDocId(existingDoc == null ? null : existingDoc.getId());
+            dup.setFileId(existingFile.getId());
+            dup.setOriginalName(originalName);
+            dup.setStatus("DUPLICATE");
+            dup.setSourceMode(mode);
+            dup.setDocType(docType);
+            dup.setRemark(remark);
+            dup.setCreatedAt(LocalDateTime.now());
+            if (existingStudent != null) {
+                dup.setStudentId(existingStudent.getId());
+                dup.setStudentNo(existingStudent.getStudentNo());
+                dup.setStudentName(existingStudent.getName());
+                dup.setArchiveCode(existingStudent.getArchiveCode());
+            }
+            return dup;
+        }
+
         var stored = storageService.saveBytes(bytes, originalName);
         String docTitle = (customTitle != null && !customTitle.isBlank()) ? customTitle.trim() : defaultTitle(docType);
 
@@ -178,10 +216,14 @@ public class ArchiveService {
             runOcrAndArchive(doc, file, bytes);
         }
         StudentProfile resolved = doc.getStudentId() == null ? null : studentMapper.selectById(doc.getStudentId());
+        auditLogService.record(operator, "UPLOAD", "DOCUMENT", String.valueOf(doc.getId()),
+                originalName + "（" + mode + " / " + doc.getStatus()
+                        + (resolved == null ? "" : " -> " + resolved.getStudentNo() + " " + resolved.getName()) + "）",
+                "ARCHIVED".equals(doc.getStatus()) ? "SUCCESS" : "FAIL");
         return toUploadItemView(doc, file, resolved);
     }
 
-    public UploadItemView recognizeDocument(Long docId) {
+    public UploadItemView recognizeDocument(Long docId, AuthUser operator) {
         ArchiveDocument doc = docMapper.selectById(docId);
         if (doc == null) throw new BizException(404, "档案记录不存在");
         ArchiveFile file = getFirstFile(docId);
@@ -189,6 +231,9 @@ public class ArchiveService {
         byte[] bytes = storageService.readBytes(file.getStoragePath());
         runOcrAndArchive(doc, file, bytes);
         StudentProfile student = doc.getStudentId() == null ? null : studentMapper.selectById(doc.getStudentId());
+        auditLogService.record(operator, "OCR_RETRY", "DOCUMENT", String.valueOf(docId),
+                file.getOriginalName() + " -> " + doc.getStatus(),
+                "ARCHIVED".equals(doc.getStatus()) ? "SUCCESS" : "FAIL");
         return toUploadItemView(doc, file, student);
     }
 
@@ -262,7 +307,6 @@ public class ArchiveService {
         if (user == null) {
             user = new SysUser();
             user.setUsername(s.getStudentNo());
-            // 默认初始密码 = 学号，首次登录提示改密
             user.setPasswordHash(passwordEncoder.encode(s.getStudentNo()));
             user.setRealName(defaultStr(s.getName(), s.getStudentNo()));
             user.setRole("STUDENT");
@@ -275,7 +319,6 @@ public class ArchiveService {
 
     @Transactional
     protected void archiveToStudent(ArchiveDocument doc, ArchiveFile file, StudentProfile student, String remark) {
-        // 如已归档且更换了学生，或首次归档，重新计算同学生同类型版本号
         List<ArchiveDocument> siblings = docMapper.selectList(new LambdaQueryWrapper<ArchiveDocument>()
                 .eq(ArchiveDocument::getStudentId, student.getId())
                 .eq(ArchiveDocument::getDocType, doc.getDocType())
@@ -314,7 +357,7 @@ public class ArchiveService {
     }
 
     @Transactional
-    public UploadItemView assignDocument(Long docId, AssignUploadRequest req) {
+    public UploadItemView assignDocument(Long docId, AssignUploadRequest req, AuthUser operator) {
         ArchiveDocument doc = docMapper.selectById(docId);
         if (doc == null) throw new BizException(404, "档案记录不存在");
         ArchiveFile file = getFirstFile(docId);
@@ -340,13 +383,11 @@ public class ArchiveService {
             student = upsertStudentFromOcr(p);
         }
 
-        if (!isBlank(req.getDocType())) {
-            doc.setDocType(normalizeDocType(req.getDocType()));
-        }
-        if (!isBlank(req.getTitle())) {
-            doc.setTitle(req.getTitle().trim());
-        }
+        if (!isBlank(req.getDocType())) doc.setDocType(normalizeDocType(req.getDocType()));
+        if (!isBlank(req.getTitle())) doc.setTitle(req.getTitle().trim());
         archiveToStudent(doc, file, student, "人工指定归档");
+        auditLogService.record(operator, "ASSIGN", "DOCUMENT", String.valueOf(docId),
+                "手动指定归档至 " + student.getStudentNo() + " " + student.getName(), "SUCCESS");
         return toUploadItemView(doc, file, student);
     }
 
@@ -375,32 +416,190 @@ public class ArchiveService {
                 .toList();
     }
 
-    // ====================== 学生档案列表与维护 ======================
+    // ====================== 高级筛选查询与批量导出 ======================
 
-    public Map<String, Object> pageStudentRecords(int pageNum,
-                                                  int pageSize,
-                                                  String college,
-                                                  String className,
-                                                  String keyword,
-                                                  Integer complete) {
+    private LambdaQueryWrapper<StudentProfile> buildStudentQuery(String college,
+                                                                 String major,
+                                                                 String className,
+                                                                 Integer enrollYear,
+                                                                 BigDecimal minGpa,
+                                                                 BigDecimal maxGpa,
+                                                                 String cet4Status,
+                                                                 String cet6Status,
+                                                                 String keyword,
+                                                                 Integer complete,
+                                                                 List<Long> studentIds) {
         LambdaQueryWrapper<StudentProfile> qw = new LambdaQueryWrapper<StudentProfile>()
                 .orderByAsc(StudentProfile::getStudentNo);
+        if (studentIds != null && !studentIds.isEmpty()) {
+            qw.in(StudentProfile::getId, studentIds);
+            return qw;
+        }
         if (!isBlank(college)) qw.eq(StudentProfile::getCollege, college.trim());
+        if (!isBlank(major)) qw.eq(StudentProfile::getMajor, major.trim());
         if (!isBlank(className)) qw.eq(StudentProfile::getClassName, className.trim());
         if (complete != null) qw.eq(StudentProfile::getArchiveComplete, complete);
+        if (enrollYear != null) {
+            qw.ge(StudentProfile::getEnrollmentDate, LocalDate.of(enrollYear, 1, 1))
+              .le(StudentProfile::getEnrollmentDate, LocalDate.of(enrollYear, 12, 31));
+        }
+        if (minGpa != null) qw.ge(StudentProfile::getGpa, minGpa);
+        if (maxGpa != null) qw.le(StudentProfile::getGpa, maxGpa);
+        if ("PASSED".equalsIgnoreCase(cet4Status)) {
+            qw.ge(StudentProfile::getCet4Score, 425);
+        } else if ("NOT_PASSED".equalsIgnoreCase(cet4Status)) {
+            qw.and(w -> w.isNull(StudentProfile::getCet4Score).or().lt(StudentProfile::getCet4Score, 425));
+        }
+        if ("PASSED".equalsIgnoreCase(cet6Status)) {
+            qw.ge(StudentProfile::getCet6Score, 425);
+        } else if ("NOT_PASSED".equalsIgnoreCase(cet6Status)) {
+            qw.and(w -> w.isNull(StudentProfile::getCet6Score).or().lt(StudentProfile::getCet6Score, 425));
+        }
         if (!isBlank(keyword)) {
             String kw = keyword.trim();
             qw.and(w -> w.like(StudentProfile::getName, kw)
                     .or().like(StudentProfile::getStudentNo, kw)
                     .or().like(StudentProfile::getArchiveCode, kw));
         }
+        return qw;
+    }
 
-        Page<StudentProfile> page = studentMapper.selectPage(new Page<>(Math.max(1, pageNum), Math.min(200, Math.max(1, pageSize))), qw);
-        List<StudentProfile> students = page.getRecords();
+    public Map<String, Object> pageStudentRecords(int pageNum,
+                                                  int pageSize,
+                                                  String college,
+                                                  String major,
+                                                  String className,
+                                                  Integer enrollYear,
+                                                  BigDecimal minGpa,
+                                                  BigDecimal maxGpa,
+                                                  String cet4Status,
+                                                  String cet6Status,
+                                                  String keyword,
+                                                  Integer complete) {
+        LambdaQueryWrapper<StudentProfile> qw = buildStudentQuery(
+                college, major, className, enrollYear, minGpa, maxGpa,
+                cet4Status, cet6Status, keyword, complete, null
+        );
+        Page<StudentProfile> page = studentMapper.selectPage(
+                new Page<>(Math.max(1, pageNum), Math.min(200, Math.max(1, pageSize))), qw);
+        List<StudentRecordItem> items = buildStudentRecordItems(page.getRecords());
+        return Map.of("records", items, "total", page.getTotal(), "pageNum", page.getCurrent(), "pageSize", page.getSize());
+    }
+
+    public byte[] exportStudentsExcel(String college,
+                                      String major,
+                                      String className,
+                                      Integer enrollYear,
+                                      BigDecimal minGpa,
+                                      BigDecimal maxGpa,
+                                      String cet4Status,
+                                      String cet6Status,
+                                      String keyword,
+                                      Integer complete,
+                                      List<Long> studentIds,
+                                      AuthUser operator) {
+        LambdaQueryWrapper<StudentProfile> qw = buildStudentQuery(
+                college, major, className, enrollYear, minGpa, maxGpa,
+                cet4Status, cet6Status, keyword, complete, studentIds
+        );
+        List<StudentProfile> students = studentMapper.selectList(qw);
         if (students.isEmpty()) {
-            return Map.of("records", List.of(), "total", page.getTotal(), "pageNum", page.getCurrent(), "pageSize", page.getSize());
+            throw new BizException("当前筛选条件下没有可导出的学生档案");
+        }
+        List<StudentRecordItem> items = buildStudentRecordItems(students);
+        try {
+            byte[] bytes = excelExportService.exportStudentSummary(items);
+            auditLogService.record(operator, "EXPORT_EXCEL", "STUDENT", "BATCH",
+                    "导出学生档案汇总 Excel（共 " + items.size() + " 人）", "SUCCESS");
+            return bytes;
+        } catch (IOException e) {
+            throw new BizException(500, "导出 Excel 失败: " + e.getMessage());
+        }
+    }
+
+    public byte[] exportStudentsZip(String college,
+                                    String major,
+                                    String className,
+                                    Integer enrollYear,
+                                    BigDecimal minGpa,
+                                    BigDecimal maxGpa,
+                                    String cet4Status,
+                                    String cet6Status,
+                                    String keyword,
+                                    Integer complete,
+                                    List<Long> studentIds,
+                                    AuthUser operator) {
+        LambdaQueryWrapper<StudentProfile> qw = buildStudentQuery(
+                college, major, className, enrollYear, minGpa, maxGpa,
+                cet4Status, cet6Status, keyword, complete, studentIds
+        );
+        List<StudentProfile> students = studentMapper.selectList(qw);
+        if (students.isEmpty()) {
+            throw new BizException("当前筛选条件下没有可导出的学生档案");
+        }
+        if (students.size() > MAX_EXPORT_COUNT) {
+            throw new BizException("单次最多批量导出 " + MAX_EXPORT_COUNT + " 名学生的原件，请缩小筛选范围");
         }
 
+        List<Long> sids = students.stream().map(StudentProfile::getId).toList();
+        Map<Long, StudentProfile> sMap = students.stream().collect(Collectors.toMap(StudentProfile::getId, s -> s));
+        List<ArchiveDocument> docs = docMapper.selectList(new LambdaQueryWrapper<ArchiveDocument>()
+                .in(ArchiveDocument::getStudentId, sids)
+                .eq(ArchiveDocument::getStatus, "ARCHIVED")
+                .orderByAsc(ArchiveDocument::getStudentId, ArchiveDocument::getId));
+        if (docs.isEmpty()) {
+            throw new BizException("当前筛选的学生暂无已归档原件");
+        }
+
+        List<Long> docIds = docs.stream().map(ArchiveDocument::getId).toList();
+        Map<Long, List<ArchiveFile>> filesByDoc = fileMapper.selectList(new LambdaQueryWrapper<ArchiveFile>()
+                        .in(ArchiveFile::getDocumentId, docIds)
+                        .orderByAsc(ArchiveFile::getSortOrder, ArchiveFile::getId))
+                .stream().collect(Collectors.groupingBy(ArchiveFile::getDocumentId));
+
+        Set<String> usedNames = new HashSet<>();
+        int count = 0;
+        try (ByteArrayOutputStream baos = new ByteArrayOutputStream();
+             ZipOutputStream zos = new ZipOutputStream(baos)) {
+            for (ArchiveDocument doc : docs) {
+                StudentProfile s = sMap.get(doc.getStudentId());
+                if (s == null) continue;
+                String typeName = switch (doc.getDocType()) {
+                    case "TRANSCRIPT" -> "成绩单";
+                    case "SUPPLEMENT" -> "补充证明";
+                    default -> "档案材料";
+                };
+                for (ArchiveFile f : filesByDoc.getOrDefault(doc.getId(), List.of())) {
+                    String base = String.format("%s-%s-%s-%s",
+                            sanitizeFileName(s.getStudentNo()),
+                            sanitizeFileName(defaultStr(s.getName(), "学生")),
+                            sanitizeFileName(defaultStr(s.getCollege(), "未分类学院")),
+                            typeName);
+                    String entryName = base + "." + f.getExt();
+                    int seq = 2;
+                    while (usedNames.contains(entryName)) {
+                        entryName = base + "-" + seq++ + "." + f.getExt();
+                    }
+                    usedNames.add(entryName);
+
+                    byte[] fileBytes = storageService.readBytes(f.getStoragePath());
+                    zos.putNextEntry(new ZipEntry(entryName));
+                    zos.write(fileBytes);
+                    zos.closeEntry();
+                    count++;
+                }
+            }
+            zos.finish();
+            auditLogService.record(operator, "EXPORT_ZIP", "DOCUMENT", "BATCH",
+                    "批量导出规范命名档案 ZIP（" + students.size() + " 人 / " + count + " 份文件）", "SUCCESS");
+            return baos.toByteArray();
+        } catch (IOException e) {
+            throw new BizException(500, "打包 ZIP 失败: " + e.getMessage());
+        }
+    }
+
+    private List<StudentRecordItem> buildStudentRecordItems(List<StudentProfile> students) {
+        if (students.isEmpty()) return List.of();
         List<Long> sids = students.stream().map(StudentProfile::getId).toList();
         List<ArchiveDocument> docs = docMapper.selectList(new LambdaQueryWrapper<ArchiveDocument>()
                 .in(ArchiveDocument::getStudentId, sids)
@@ -453,14 +652,21 @@ public class ArchiveService {
             }
             items.add(item);
         }
-
-        return Map.of("records", items, "total", page.getTotal(), "pageNum", page.getCurrent(), "pageSize", page.getSize());
+        return items;
     }
 
     public Map<String, Object> getStudentOptions() {
         List<StudentProfile> all = studentMapper.selectList(new LambdaQueryWrapper<StudentProfile>()
                 .orderByAsc(StudentProfile::getStudentNo));
         List<String> colleges = all.stream().map(StudentProfile::getCollege).filter(c -> !isBlank(c)).distinct().sorted().toList();
+        List<String> majors = all.stream().map(StudentProfile::getMajor).filter(m -> !isBlank(m)).distinct().sorted().toList();
+        List<Integer> enrollYears = all.stream()
+                .map(StudentProfile::getEnrollmentDate)
+                .filter(Objects::nonNull)
+                .map(LocalDate::getYear)
+                .distinct()
+                .sorted(Comparator.reverseOrder())
+                .toList();
         Map<String, List<String>> classesByCollege = all.stream()
                 .filter(s -> !isBlank(s.getCollege()) && !isBlank(s.getClassName()))
                 .collect(Collectors.groupingBy(StudentProfile::getCollege,
@@ -473,14 +679,22 @@ public class ArchiveService {
             m.put("studentNo", s.getStudentNo());
             m.put("name", s.getName());
             m.put("college", s.getCollege());
+            m.put("major", s.getMajor());
             m.put("className", s.getClassName());
             return m;
         }).toList();
-        return Map.of("colleges", colleges, "classes", allClasses, "classesByCollege", classesByCollege, "students", students);
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("colleges", colleges);
+        resp.put("majors", majors);
+        resp.put("enrollYears", enrollYears);
+        resp.put("classes", allClasses);
+        resp.put("classesByCollege", classesByCollege);
+        resp.put("students", students);
+        return resp;
     }
 
     @Transactional
-    public void updateStudent(Long studentId, UpdateStudentRequest req) {
+    public void updateStudent(Long studentId, UpdateStudentRequest req, AuthUser operator) {
         StudentProfile s = studentMapper.selectById(studentId);
         if (s == null) throw new BizException(404, "学生不存在");
         s.setName(req.getName().trim());
@@ -506,10 +720,12 @@ public class ArchiveService {
                 userMapper.updateById(u);
             }
         }
+        auditLogService.record(operator, "UPDATE_STUDENT", "STUDENT", s.getStudentNo(),
+                "更新学生档案信息：" + s.getName(), "SUCCESS");
     }
 
     @Transactional
-    public void deleteStudent(Long studentId) {
+    public void deleteStudent(Long studentId, AuthUser operator) {
         StudentProfile s = studentMapper.selectById(studentId);
         if (s == null) throw new BizException(404, "学生不存在");
         List<ArchiveDocument> docs = docMapper.selectList(new LambdaQueryWrapper<ArchiveDocument>()
@@ -521,6 +737,8 @@ public class ArchiveService {
                     .in(ArchiveFile::getDocumentId, docIds)).stream().map(ArchiveFile::getStoragePath).toList());
         }
         Long userId = s.getUserId();
+        String sno = s.getStudentNo();
+        String sname = s.getName();
         studentMapper.deleteById(studentId);
         if (userId != null) {
             SysUser u = userMapper.selectById(userId);
@@ -529,6 +747,8 @@ public class ArchiveService {
             }
         }
         paths.forEach(storageService::deleteQuietly);
+        auditLogService.record(operator, "DELETE_STUDENT", "STUDENT", sno,
+                "删除学生档案及级联 " + docs.size() + " 份文档：" + sname, "SUCCESS");
     }
 
     // ====================== 文档详情、校对、删除与个人文档 ======================
@@ -583,10 +803,19 @@ public class ArchiveService {
     }
 
     public DocumentDetailView getDocumentDetail(Long docId, AuthUser currentUser) {
+        return getDocumentDetailInternal(docId, currentUser, true);
+    }
+
+    private DocumentDetailView getDocumentDetailInternal(Long docId, AuthUser currentUser, boolean logView) {
         ArchiveDocument doc = docMapper.selectById(docId);
         if (doc == null) throw new BizException(404, "档案不存在");
         StudentProfile student = doc.getStudentId() == null ? null : studentMapper.selectById(doc.getStudentId());
         assertCanAccess(currentUser, student);
+
+        if (logView) {
+            auditLogService.record(currentUser, "VIEW_DETAIL", "DOCUMENT", String.valueOf(docId),
+                    "查看档案详情：" + defaultStr(doc.getArchiveCode(), "待归档") + " " + doc.getTitle(), "SUCCESS");
+        }
 
         List<ArchiveFile> files = fileMapper.selectList(new LambdaQueryWrapper<ArchiveFile>()
                 .eq(ArchiveFile::getDocumentId, docId)
@@ -695,11 +924,13 @@ public class ArchiveService {
             doc.setRemark("人工校对已保存（" + operator.username() + "）");
             docMapper.updateById(doc);
         }
-        return getDocumentDetail(docId, operator);
+        auditLogService.record(operator, "PROOFREAD", "DOCUMENT", String.valueOf(docId),
+                "保存人工校对：" + student.getStudentNo() + " " + student.getName(), "SUCCESS");
+        return getDocumentDetailInternal(docId, operator, false);
     }
 
     @Transactional
-    public void deleteDocument(Long docId) {
+    public void deleteDocument(Long docId, AuthUser operator) {
         ArchiveDocument doc = docMapper.selectById(docId);
         if (doc == null) throw new BizException(404, "档案不存在");
         List<ArchiveFile> files = fileMapper.selectList(new LambdaQueryWrapper<ArchiveFile>()
@@ -708,13 +939,15 @@ public class ArchiveService {
 
         Long studentId = doc.getStudentId();
         String docType = doc.getDocType();
+        String ac = doc.getArchiveCode();
         boolean wasLatest = Integer.valueOf(1).equals(doc.getIsLatest());
 
         docMapper.deleteById(docId);
         paths.forEach(storageService::deleteQuietly);
-
-        // 若删除的是当前最新版本，将同学生同类型次新版本提升为 latest
         promoteNextLatestIfNeeded(studentId, docType, wasLatest);
+
+        auditLogService.record(operator, "DELETE_DOC", "DOCUMENT", String.valueOf(docId),
+                "删除文档：" + defaultStr(ac, "待归档") + " " + doc.getTitle(), "SUCCESS");
     }
 
     private void promoteNextLatestIfNeeded(Long studentId, String docType, boolean wasLatest) {
@@ -729,6 +962,35 @@ public class ArchiveService {
             next.setIsLatest(1);
             docMapper.updateById(next);
         }
+    }
+
+    // ====================== SHA-256 防篡改完整性核验 ======================
+
+    public FileVerifyResult verifyFileIntegrity(Long fileId, AuthUser currentUser) {
+        ArchiveFile file = fileMapper.selectById(fileId);
+        if (file == null) throw new BizException(404, "文件不存在");
+        ArchiveDocument doc = docMapper.selectById(file.getDocumentId());
+        if (doc == null) throw new BizException(404, "所属档案不存在");
+        StudentProfile student = doc.getStudentId() == null ? null : studentMapper.selectById(doc.getStudentId());
+        assertCanAccess(currentUser, student);
+
+        byte[] bytes = storageService.readBytes(file.getStoragePath());
+        String actual = FileStorageService.sha256Hex(bytes);
+        String stored = file.getSha256();
+        boolean matched = stored != null && stored.equalsIgnoreCase(actual);
+
+        FileVerifyResult res = new FileVerifyResult();
+        res.setFileId(file.getId());
+        res.setDisplayName(file.getDisplayName());
+        res.setVerified(matched);
+        res.setStoredSha256(stored);
+        res.setActualSha256(actual);
+        res.setCheckedAt(LocalDateTime.now());
+        res.setMessage(matched ? "核验通过：磁盘文件 SHA-256 与入库记录完全一致，未被篡改" : "核验异常：磁盘文件哈希与入库记录不一致！");
+
+        auditLogService.record(currentUser, "VERIFY_HASH", "FILE", String.valueOf(fileId),
+                file.getDisplayName() + " -> " + (matched ? "一致" : "不一致"), matched ? "SUCCESS" : "FAIL");
+        return res;
     }
 
     // ====================== 文件预览与下载（带权限校验） ======================
@@ -752,10 +1014,14 @@ public class ArchiveService {
                 log.warn("Failed to apply download watermark: {}", e.getMessage());
             }
         }
+        if (forDownload) {
+            auditLogService.record(currentUser, "DOWNLOAD", "FILE", String.valueOf(fileId),
+                    "下载原件：" + file.getDisplayName(), "SUCCESS");
+        }
         return new FileBinary(bytes, file.getMimeType(), file.getDisplayName());
     }
 
-    // ====================== 真实 DB 统计看板 ======================
+    // ====================== 真实 DB 统计看板（含学院/专业双维度） ======================
 
     public DashboardStats getDashboardStats() {
         List<StudentProfile> students = studentMapper.selectList(null);
@@ -767,16 +1033,8 @@ public class ArchiveService {
         long collegeCount = students.stream().map(StudentProfile::getCollege).filter(c -> !isBlank(c)).distinct().count();
         long majorCount = students.stream().map(StudentProfile::getMajor).filter(m -> !isBlank(m)).distinct().count();
 
-        Map<String, Long> byCollege = students.stream()
-                .collect(Collectors.groupingBy(s -> isBlank(s.getCollege()) ? "未识别学院" : s.getCollege(), Collectors.counting()));
-        List<NameCount> collegeDist = byCollege.entrySet().stream()
-                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
-                .map(e -> {
-                    NameCount nc = new NameCount();
-                    nc.setName(e.getKey());
-                    nc.setCount(e.getValue());
-                    return nc;
-                }).toList();
+        List<NameCount> collegeDist = groupAndSort(students, s -> isBlank(s.getCollege()) ? "未识别学院" : s.getCollege());
+        List<NameCount> majorDist = groupAndSort(students, s -> isBlank(s.getMajor()) ? "未识别专业" : s.getMajor());
 
         Map<Long, StudentProfile> sMap = students.stream().collect(Collectors.toMap(StudentProfile::getId, s -> s));
         List<RecentRecord> recents = docs.stream().limit(8).map(d -> {
@@ -811,8 +1069,22 @@ public class ArchiveService {
         stats.setFailedCount(docs.stream().filter(d -> "FAILED".equals(d.getStatus())).count());
         stats.setArchivedDocCount(docs.stream().filter(d -> "ARCHIVED".equals(d.getStatus())).count());
         stats.setCollegeDistribution(collegeDist);
+        stats.setMajorDistribution(majorDist);
         stats.setRecentRecords(recents);
         return stats;
+    }
+
+    private List<NameCount> groupAndSort(List<StudentProfile> students, java.util.function.Function<StudentProfile, String> keyFn) {
+        return students.stream()
+                .collect(Collectors.groupingBy(keyFn, Collectors.counting()))
+                .entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+                .map(e -> {
+                    NameCount nc = new NameCount();
+                    nc.setName(e.getKey());
+                    nc.setCount(e.getValue());
+                    return nc;
+                }).toList();
     }
 
     // ====================== 辅助方法 ======================

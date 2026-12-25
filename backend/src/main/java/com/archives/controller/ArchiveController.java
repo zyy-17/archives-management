@@ -41,13 +41,16 @@ public class ArchiveController {
     }
 
     @PostMapping("/file/uploads/{docId}/recognize")
-    public Result<UploadItemView> recognize(@PathVariable Long docId) {
-        return Result.ok(archiveService.recognizeDocument(docId));
+    public Result<UploadItemView> recognize(@PathVariable Long docId,
+                                            @AuthenticationPrincipal AuthUser user) {
+        return Result.ok(archiveService.recognizeDocument(docId, user));
     }
 
     @PostMapping("/file/uploads/{docId}/assign")
-    public Result<UploadItemView> assign(@PathVariable Long docId, @RequestBody AssignUploadRequest req) {
-        return Result.ok(archiveService.assignDocument(docId, req));
+    public Result<UploadItemView> assign(@PathVariable Long docId,
+                                         @RequestBody AssignUploadRequest req,
+                                         @AuthenticationPrincipal AuthUser user) {
+        return Result.ok(archiveService.assignDocument(docId, req, user));
     }
 
     @GetMapping("/document/user/list")
@@ -74,9 +77,16 @@ public class ArchiveController {
 
     @PreAuthorize("hasRole('ADMIN')")
     @DeleteMapping("/document/{docId}")
-    public Result<Void> deleteDoc(@PathVariable Long docId) {
-        archiveService.deleteDocument(docId);
+    public Result<Void> deleteDoc(@PathVariable Long docId,
+                                  @AuthenticationPrincipal AuthUser user) {
+        archiveService.deleteDocument(docId, user);
         return Result.ok();
+    }
+
+    @GetMapping("/file/{fileId}/verify")
+    public Result<FileVerifyResult> verifyFile(@PathVariable Long fileId,
+                                               @AuthenticationPrincipal AuthUser user) {
+        return Result.ok(archiveService.verifyFileIntegrity(fileId, user));
     }
 
     @GetMapping("/file/preview/{fileId}")

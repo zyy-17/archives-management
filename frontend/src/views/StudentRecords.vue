@@ -3,39 +3,83 @@
     <div class="page-header">
       <div>
         <h2 class="page-title">成绩档案</h2>
-        <p class="page-subtitle">按学生聚合展示，支持多文件归档与检索（当前共 {{ total }} 名学生）</p>
+        <p class="page-subtitle">按学生聚合展示，支持多条件检索与批量导出（当前共 {{ total }} 名学生）</p>
       </div>
-      <el-button type="primary" @click="$router.push('/file/upload')">
-        <el-icon><UploadFilled /></el-icon>批量上传识别
-      </el-button>
+      <div style="display: flex; gap: 10px; flex-wrap: wrap">
+        <el-button :loading="exportingExcel" @click="handleExportExcel">
+          <el-icon><Document /></el-icon>
+          {{ selectedIds.length ? `导出 Excel（已选 ${selectedIds.length} 人）` : '导出 Excel' }}
+        </el-button>
+        <el-button :loading="exportingZip" @click="handleExportZip">
+          <el-icon><FolderOpened /></el-icon>
+          {{ selectedIds.length ? `批量导出 ZIP（已选 ${selectedIds.length} 人）` : '批量导出 ZIP' }}
+        </el-button>
+        <el-button type="primary" @click="$router.push('/file/upload')">
+          <el-icon><UploadFilled /></el-icon>批量上传识别
+        </el-button>
+      </div>
     </div>
 
     <div class="page-card">
       <div class="filter-bar">
-        <el-select v-model="query.college" placeholder="全部学院" clearable style="width: 210px" @change="onCollegeChange">
+        <el-select v-model="query.college" placeholder="全部学院" clearable style="width: 195px" @change="onCollegeChange">
           <el-option v-for="c in options.colleges" :key="c" :label="c" :value="c" />
         </el-select>
-        <el-select v-model="query.className" placeholder="全部班级" clearable style="width: 150px" @change="search">
-          <el-option v-for="c in availableClasses" :key="c" :label="c" :value="c" />
+        <el-select v-model="query.major" placeholder="全部专业" clearable style="width: 185px" @change="search">
+          <el-option v-for="m in options.majors" :key="m" :label="m" :value="m" />
         </el-select>
-        <el-select v-model="query.complete" placeholder="完整度" clearable style="width: 130px" @change="search">
-          <el-option label="完整档案" :value="1" />
-          <el-option label="缺项档案" :value="0" />
+        <el-select v-model="query.className" placeholder="全部班级" clearable style="width: 120px" @change="search">
+          <el-option v-for="c in availableClasses" :key="c" :label="c" :value="c" />
         </el-select>
         <el-input
           v-model="query.keyword"
-          placeholder="搜索学生姓名、学号或档案编号"
+          placeholder="搜索姓名、学号或档案编号"
           clearable
-          style="width: 250px"
+          style="width: 220px"
           @keyup.enter="search"
           @clear="search"
         />
         <el-button type="primary" @click="search">查询</el-button>
-        <el-button @click="reset">重置筛选</el-button>
+        <el-button @click="reset">重置</el-button>
+        <el-button text type="primary" @click="showAdv = !showAdv">
+          {{ showAdv ? '收起高级筛选' : '高级筛选' }}
+          <el-icon style="margin-left: 2px"><ArrowUp v-if="showAdv" /><ArrowDown v-else /></el-icon>
+        </el-button>
       </div>
 
-      <el-table :data="records" v-loading="loading" stripe style="width: 100%; margin-top: 14px">
-        <el-table-column label="学生" min-width="180">
+      <div v-show="showAdv" class="adv-bar">
+        <el-select v-model="query.enrollYear" placeholder="入学年份" clearable style="width: 120px" @change="search">
+          <el-option v-for="y in options.enrollYears" :key="y" :label="`${y} 年`" :value="y" />
+        </el-select>
+        <el-select v-model="query.complete" placeholder="档案完整度" clearable style="width: 125px" @change="search">
+          <el-option label="完整档案" :value="1" />
+          <el-option label="缺项档案" :value="0" />
+        </el-select>
+        <div class="gpa-range">
+          <span class="range-label">GPA 区间</span>
+          <el-input-number v-model="query.minGpa" :min="0" :max="5" :step="0.1" :precision="2" placeholder="最低" controls-position="right" style="width: 100px" />
+          <span class="range-sep">~</span>
+          <el-input-number v-model="query.maxGpa" :min="0" :max="5" :step="0.1" :precision="2" placeholder="最高" controls-position="right" style="width: 100px" />
+        </div>
+        <el-select v-model="query.cet4Status" placeholder="CET4 状态" clearable style="width: 130px" @change="search">
+          <el-option label="已通过 (≥425)" value="PASSED" />
+          <el-option label="未通过/未考" value="NOT_PASSED" />
+        </el-select>
+        <el-select v-model="query.cet6Status" placeholder="CET6 状态" clearable style="width: 130px" @change="search">
+          <el-option label="已通过 (≥425)" value="PASSED" />
+          <el-option label="未通过/未考" value="NOT_PASSED" />
+        </el-select>
+      </div>
+
+      <el-table
+        :data="records"
+        v-loading="loading"
+        stripe
+        style="width: 100%; margin-top: 14px"
+        @selection-change="onSelectionChange"
+      >
+        <el-table-column type="selection" width="46" />
+        <el-table-column label="学生" min-width="175">
           <template #default="{ row }">
             <div class="student-cell">
               <span class="surname-badge">{{ (row.name || '学').slice(0, 1) }}</span>
@@ -46,8 +90,8 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="college" label="学院" min-width="175" show-overflow-tooltip />
-        <el-table-column label="专业 / 班级" min-width="190" show-overflow-tooltip>
+        <el-table-column prop="college" label="学院" min-width="165" show-overflow-tooltip />
+        <el-table-column label="专业 / 班级" min-width="185" show-overflow-tooltip>
           <template #default="{ row }">
             <div>{{ row.major || '-' }}</div>
             <div class="sub-line">{{ row.className || '-' }} <span v-if="row.enrollmentDate">· {{ row.enrollmentDate }}</span></div>
@@ -59,19 +103,19 @@
             <div class="sub-line">CET4: {{ row.cet4Score ?? '-' }} · CET6: {{ row.cet6Score ?? '-' }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="档案文件" width="110" align="center">
+        <el-table-column label="档案文件" width="90" align="center">
           <template #default="{ row }">
             <el-tag size="small" effect="plain">{{ row.docCount }} 份</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="档案状态" width="100" align="center">
+        <el-table-column label="档案状态" width="88" align="center">
           <template #default="{ row }">
             <el-tag :type="row.archiveComplete ? 'success' : 'warning'" size="small" effect="light">
               {{ row.archiveComplete ? '完整' : '缺项' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="archiveCode" label="档案编号" width="145">
+        <el-table-column prop="archiveCode" label="档案编号" width="140">
           <template #default="{ row }"><span class="mono">{{ row.archiveCode }}</span></template>
         </el-table-column>
         <el-table-column label="操作" width="235" fixed="right">
@@ -86,6 +130,7 @@
       </el-table>
 
       <div class="pager">
+        <span class="sel-hint" v-if="selectedIds.length">已勾选 {{ selectedIds.length }} 名学生（导出将仅针对勾选结果）</span>
         <el-pagination
           v-model:current-page="query.pageNum"
           v-model:page-size="query.pageSize"
@@ -173,13 +218,30 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/utils/request'
-import { downloadAuthorizedFile } from '@/utils/fileHelper'
+import { downloadAuthorizedFile, downloadAuthorizedUrl } from '@/utils/fileHelper'
 
 const loading = ref(false)
+const showAdv = ref(false)
+const exportingExcel = ref(false)
+const exportingZip = ref(false)
 const records = ref([])
 const total = ref(0)
-const options = reactive({ colleges: [], classes: [], classesByCollege: {} })
-const query = reactive({ pageNum: 1, pageSize: 20, college: '', className: '', keyword: '', complete: undefined })
+const selectedIds = ref([])
+const options = reactive({ colleges: [], majors: [], enrollYears: [], classes: [], classesByCollege: {} })
+const query = reactive({
+  pageNum: 1,
+  pageSize: 20,
+  college: '',
+  major: '',
+  className: '',
+  enrollYear: undefined,
+  minGpa: undefined,
+  maxGpa: undefined,
+  cet4Status: '',
+  cet6Status: '',
+  keyword: '',
+  complete: undefined
+})
 
 const availableClasses = computed(() => {
   if (query.college && options.classesByCollege[query.college]) {
@@ -187,6 +249,25 @@ const availableClasses = computed(() => {
   }
   return options.classes
 })
+
+function buildFilterParams() {
+  const params = {}
+  if (selectedIds.value.length) {
+    params.studentIds = selectedIds.value.join(',')
+    return params
+  }
+  if (query.college) params.college = query.college
+  if (query.major) params.major = query.major
+  if (query.className) params.className = query.className
+  if (query.enrollYear != null) params.enrollYear = query.enrollYear
+  if (query.minGpa != null) params.minGpa = query.minGpa
+  if (query.maxGpa != null) params.maxGpa = query.maxGpa
+  if (query.cet4Status) params.cet4Status = query.cet4Status
+  if (query.cet6Status) params.cet6Status = query.cet6Status
+  if (query.keyword) params.keyword = query.keyword
+  if (query.complete != null) params.complete = query.complete
+  return params
+}
 
 async function loadOptions() {
   const res = await request.get('/student/options')
@@ -196,12 +277,16 @@ async function loadOptions() {
 async function loadList() {
   loading.value = true
   try {
-    const res = await request.get('/student/records', { params: query })
+    const res = await request.get('/student/records', { params: { ...query } })
     records.value = res.data.records
     total.value = res.data.total
   } finally {
     loading.value = false
   }
+}
+
+function onSelectionChange(rows) {
+  selectedIds.value = rows.map((r) => r.studentId)
 }
 
 function onCollegeChange() {
@@ -215,11 +300,39 @@ function search() {
 }
 
 function reset() {
-  query.college = ''
-  query.className = ''
-  query.keyword = ''
-  query.complete = undefined
+  Object.assign(query, {
+    college: '',
+    major: '',
+    className: '',
+    enrollYear: undefined,
+    minGpa: undefined,
+    maxGpa: undefined,
+    cet4Status: '',
+    cet6Status: '',
+    keyword: '',
+    complete: undefined
+  })
   search()
+}
+
+async function handleExportExcel() {
+  exportingExcel.value = true
+  try {
+    await downloadAuthorizedUrl('/student/export/excel', buildFilterParams(), '学生档案汇总.xlsx')
+    ElMessage.success('Excel 汇总表导出成功')
+  } finally {
+    exportingExcel.value = false
+  }
+}
+
+async function handleExportZip() {
+  exportingZip.value = true
+  try {
+    await downloadAuthorizedUrl('/student/export/zip', buildFilterParams(), '学生成绩单档案.zip')
+    ElMessage.success('ZIP 档案包导出成功')
+  } finally {
+    exportingZip.value = false
+  }
 }
 
 async function handleDownload(row) {
@@ -293,7 +406,13 @@ async function submitSupplement() {
   supUploading.value = true
   try {
     const res = await request.post('/file/upload', fd)
-    ElMessage.success(`已归档 ${res.data.length} 份文件`)
+    const ok = res.data.filter((i) => i.status === 'ARCHIVED').length
+    const dup = res.data.filter((i) => i.status === 'DUPLICATE').length
+    if (dup > 0 && ok === 0) {
+      ElMessage.warning(res.data[0].remark || '检测到重复文件，已拦截')
+    } else {
+      ElMessage.success(`已归档 ${ok} 份文件${dup ? `（拦截重复 ${dup} 份）` : ''}`)
+    }
     supDialog.value = false
     loadList()
   } finally {
@@ -326,6 +445,31 @@ onMounted(() => {
   align-items: center;
 }
 
+.adv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 10px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+}
+
+.gpa-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.range-label {
+  font-size: 13px;
+  color: #475569;
+}
+
+.range-sep { color: #94a3b8; }
+
 .student-cell {
   display: flex;
   align-items: center;
@@ -340,8 +484,14 @@ onMounted(() => {
 
 .pager {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   margin-top: 16px;
+}
+
+.sel-hint {
+  font-size: 12.5px;
+  color: #4f46e5;
 }
 
 .form-grid {

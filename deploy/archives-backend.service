@@ -1,0 +1,15 @@
+[Unit]
+Description=Archives Management Spring Boot Backend (JDK 25)
+After=network.target mysql.service archives-ocr.service
+Wants=mysql.service archives-ocr.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/archives/backend
+ExecStart=/usr/bin/java -Xmx768m -Xms256m -jar /opt/archives/backend/archives-backend-1.0.0.jar --spring.config.additional-location=file:/opt/archives/backend/application-local.yml
+Restart=always
+RestartSec=5
+Environment="TZ=Asia/Shanghai"
+
+[Install]
+WantedBy=multi-user.target

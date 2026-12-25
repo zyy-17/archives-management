@@ -203,7 +203,19 @@ public class ArchiveDtos {
         private long failedCount;
         private long archivedDocCount;
         private List<NameCount> collegeDistribution;
+        private List<NameCount> majorDistribution;
         private List<RecentRecord> recentRecords;
+    }
+
+    @Data
+    public static class FileVerifyResult {
+        private Long fileId;
+        private String displayName;
+        private Boolean verified;
+        private String storedSha256;
+        private String actualSha256;
+        private String message;
+        private LocalDateTime checkedAt;
     }
 
     @Data

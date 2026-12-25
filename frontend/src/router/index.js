@@ -48,6 +48,12 @@ const routes = [
         name: 'DocumentDetail',
         component: () => import('@/views/DocumentDetail.vue'),
         meta: { title: '档案详情', group: '档案管理' }
+      },
+      {
+        path: 'audit/logs',
+        name: 'AuditLogs',
+        component: () => import('@/views/AuditLogs.vue'),
+        meta: { role: 'ADMIN', title: '操作日志', group: '系统审计' }
       }
     ]
   },
