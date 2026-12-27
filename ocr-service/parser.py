@@ -17,6 +17,8 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageOps
 
+from preprocess import deskew_pil_image, enhance_bgr_for_ocr
+
 _KNOWN_STOP_LABELS_LIST = [
     "姓名", "学号", "性别", "院系", "学院", "专业", "班级", "民族",
     "入学日期", "入学时间", "毕业时间", "学制", "出生日期", "身份证号",
@@ -301,6 +303,7 @@ def _finalize_result(
     warnings: list[str],
     t0: float,
     native_pdf: bool = False,
+    preprocess_applied: list[str] | None = None,
 ) -> dict[str, Any]:
     for key, label in [
         ("studentNo", "学号"),
@@ -327,6 +330,7 @@ def _finalize_result(
         "elapsedMs": elapsed_ms,
         "parsed": parsed,
         "warnings": warnings,
+        "preprocessApplied": preprocess_applied or [],
         "rawHeaderLines": [_mask_sensitive(s) for s in header_lines],
         "rawSummaryLines": [_mask_sensitive(s) for s in summary_lines],
     }
@@ -459,11 +463,25 @@ def parse_transcript_pdf_bytes(data: bytes) -> dict[str, Any] | None:
 
 
 def parse_transcript_image(ocr_engine: Any, img: Image.Image) -> dict[str, Any]:
-    """执行成绩单图片 OCR 解析并输出统一结构化字典（兼容横版与竖版表格）。"""
+    """执行成绩单图片 OCR 解析并输出统一结构化字典（兼容横版与竖版表格及自适应图像预处理）。"""
     t0 = time.perf_counter()
     img = ImageOps.exif_transpose(img).convert("RGB")
     strategy = "roi"
     warnings: list[str] = []
+    preprocess_applied: list[str] = []
+
+    # 1. 自适应倾斜矫正（仅 0.8°~15° 明显倾斜且线条方向集中时触发）
+    img, skew_angle = deskew_pil_image(img)
+    if skew_angle != 0.0:
+        preprocess_applied.append(f"deskew({skew_angle:+.2f}°)")
+
+    def _prep_ocr(arr: np.ndarray) -> np.ndarray:
+        out, steps = enhance_bgr_for_ocr(arr)
+        for st in steps:
+            if st not in preprocess_applied:
+                preprocess_applied.append(st)
+        return out
+
     is_portrait = img.height > img.width
 
     header_lines: list[dict[str, Any]] = []
@@ -474,7 +492,7 @@ def parse_transcript_image(ocr_engine: Any, img: Image.Image) -> dict[str, Any]:
 
     if is_portrait:
         # 竖版表格型成绩卡（顶部 2%~28% 集中包含院系/姓名/学号/入学时间/学制与学分汇总）
-        top_arr = _crop_ratio(img, 0.00, 0.02, 1.00, 0.28, max_width=1400)
+        top_arr = _prep_ocr(_crop_ratio(img, 0.00, 0.02, 1.00, 0.28, max_width=2000))
         header_lines = _group_ocr_lines(_run_ocr(ocr_engine, top_arr, use_cls=False))
         header_data = _parse_header(header_lines)
         summary_data = _parse_summary(header_lines)
@@ -483,18 +501,18 @@ def parse_transcript_image(ocr_engine: Any, img: Image.Image) -> dict[str, Any]:
         if not header_data.get("studentNo") or not header_data.get("name"):
             strategy = "fallback_full"
             warnings.append("竖版顶部 ROI 未提全学号/姓名，已自动触发整图 OCR 兜底")
-            full_arr = _resize_max_side(img, 1600)
+            full_arr = _prep_ocr(_resize_max_side(img, 2000))
             full_lines = _group_ocr_lines(_run_ocr(ocr_engine, full_arr, use_cls=True))
             header_data = _parse_header(full_lines)
             summary_data = _parse_summary(full_lines)
     else:
         # 横版学生成绩单（存档）：紧凑头部元数据区
-        header_arr = _crop_ratio(img, 0.00, 0.068, 1.00, 0.118, max_width=1600)
+        header_arr = _prep_ocr(_crop_ratio(img, 0.00, 0.068, 1.00, 0.118, max_width=2000))
         header_lines = _group_ocr_lines(_run_ocr(ocr_engine, header_arr, use_cls=False))
         header_data = _parse_header(header_lines)
 
         if not header_data.get("studentNo") or not header_data.get("enrollmentDate"):
-            header_wide = _crop_ratio(img, 0.00, 0.03, 1.00, 0.15, max_width=1600)
+            header_wide = _prep_ocr(_crop_ratio(img, 0.00, 0.03, 1.00, 0.15, max_width=2000))
             wide_lines = _group_ocr_lines(_run_ocr(ocr_engine, header_wide, use_cls=False))
             wide_data = _parse_header(wide_lines)
             for k, v in wide_data.items():
@@ -506,7 +524,7 @@ def parse_transcript_image(ocr_engine: Any, img: Image.Image) -> dict[str, Any]:
         if not header_data.get("studentNo") or not header_data.get("name"):
             strategy = "fallback_full"
             warnings.append("头部 ROI 未提全学号/姓名，已自动触发整图 OCR 兜底")
-            full_arr = _resize_max_side(img, 1600)
+            full_arr = _prep_ocr(_resize_max_side(img, 2000))
             full_lines = _group_ocr_lines(_run_ocr(ocr_engine, full_arr, use_cls=True))
             header_data = _parse_header(full_lines)
 
@@ -514,11 +532,11 @@ def parse_transcript_image(ocr_engine: Any, img: Image.Image) -> dict[str, Any]:
             summary_lines = full_lines
             summary_data = _parse_summary(summary_lines)
         else:
-            summary_arr = _crop_ratio(img, 0.62, 0.48, 0.98, 0.80, max_width=860)
+            summary_arr = _prep_ocr(_crop_ratio(img, 0.62, 0.48, 0.98, 0.80, max_width=1100))
             summary_lines = _group_ocr_lines(_run_ocr(ocr_engine, summary_arr, use_cls=False))
             summary_data = _parse_summary(summary_lines)
             if summary_data.get("totalCredits") is None and summary_data.get("gpa") is None:
-                alt_arr = _crop_ratio(img, 0.34, 0.50, 0.98, 0.84, max_width=800)
+                alt_arr = _prep_ocr(_crop_ratio(img, 0.34, 0.50, 0.98, 0.84, max_width=1050))
                 alt_lines = _group_ocr_lines(_run_ocr(ocr_engine, alt_arr, use_cls=False))
                 alt_summary = _parse_summary(alt_lines)
                 for k, v in alt_summary.items():
@@ -541,4 +559,5 @@ def parse_transcript_image(ocr_engine: Any, img: Image.Image) -> dict[str, Any]:
         warnings=warnings,
         t0=t0,
         native_pdf=False,
+        preprocess_applied=preprocess_applied,
     )

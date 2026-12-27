@@ -35,8 +35,8 @@ def _load_image_from_bytes(data: bytes, filename: str) -> Image.Image:
         if doc.page_count == 0:
             raise ValueError("PDF 文件为空")
         page = doc[0]
-        # 200 DPI 渲染，兼顾识别精度与速度
-        pix = page.get_pixmap(dpi=200, alpha=False)
+        # 260 DPI 渲染（仅无文本层扫描 PDF 回退时使用），兼顾小字清晰度与 CPU 速度
+        pix = page.get_pixmap(dpi=260, alpha=False)
         img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
         doc.close()
         return img
