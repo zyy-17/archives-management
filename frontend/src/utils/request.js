@@ -1,8 +1,10 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 
+const basePrefix = import.meta.env.BASE_URL
+
 const request = axios.create({
-  baseURL: '/api',
+  baseURL: `${basePrefix}api`,
   timeout: 120000
 })
 
@@ -29,11 +31,11 @@ request.interceptors.response.use(
   (error) => {
     const status = error.response?.status
     const msg = error.response?.data?.message || error.message || '网络请求失败'
-    if (status === 401 && !window.location.pathname.startsWith('/login')) {
+    if (status === 401 && !window.location.pathname.endsWith('/login')) {
       localStorage.removeItem('archives_token')
       localStorage.removeItem('archives_user')
       ElMessage.warning('登录已过期，请重新登录')
-      window.location.href = '/login'
+      window.location.href = `${basePrefix}login`
     } else if (!(error.config?.silentError)) {
       ElMessage.error(msg)
     }
