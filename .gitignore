@@ -1,5 +1,6 @@
 # 本地配置与敏感信息
 backend/src/main/resources/application-local.yml
+ocr-service/config.local.json
 .env
 .env.*
 

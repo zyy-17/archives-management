@@ -86,10 +86,47 @@
         <div class="page-card">
           <div class="card-head">
             <h3>识别信息与元数据</h3>
-            <el-tag v-if="detail.ocrConfidence != null" size="small" :type="Number(detail.ocrConfidence) >= 0.9 ? 'success' : 'warning'">
-              置信度 {{ (Number(detail.ocrConfidence) * 100).toFixed(1) }}%
-            </el-tag>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+              <el-button
+                v-if="auth.isAdmin && parsedOcrRaw"
+                size="small"
+                type="warning"
+                plain
+                :loading="llmLoading"
+                @click="runLlmReview"
+              >
+                DeepSeek 复核
+              </el-button>
+              <el-tag v-if="detail.ocrConfidence != null" size="small" :type="Number(detail.ocrConfidence) >= 0.9 ? 'success' : 'warning'">
+                置信度 {{ (Number(detail.ocrConfidence) * 100).toFixed(1) }}%
+              </el-tag>
+            </div>
           </div>
+
+          <el-alert
+            v-if="auth.isAdmin && llmReviewResult"
+            :type="llmDiffs.length === 0 ? 'success' : 'warning'"
+            show-icon
+            :closable="true"
+            style="margin-bottom: 12px"
+            @close="llmReviewResult = null"
+          >
+            <template #title>
+              {{ llmDiffs.length === 0 ? 'DeepSeek 双校验与当前表单结果完全一致' : `DeepSeek 双校验发现 ${llmDiffs.length} 项差异，请核对后决定是否采用` }}
+            </template>
+            <div v-if="llmDiffs.length > 0" style="margin-top: 8px">
+              <div v-for="d in llmDiffs" :key="d.field" class="llm-diff-row">
+                <span class="llm-field">{{ d.label }}</span>
+                <span class="muted">当前：{{ d.ocrValue ?? '空' }}</span>
+                <span style="color: #64748b">→</span>
+                <b style="color: #4f46e5">DeepSeek：{{ d.llmValue }}</b>
+                <el-button link type="primary" size="small" @click="applyLlmField(d.field, d.llmValue)">采用</el-button>
+              </div>
+              <div style="text-align: right; margin-top: 6px">
+                <el-button size="small" type="primary" plain @click="applyAllLlmDiffs">全部采用差异项</el-button>
+              </div>
+            </div>
+          </el-alert>
 
           <el-form v-if="auth.isAdmin" :model="form" label-width="88px" size="small">
             <div class="two-col">
@@ -450,8 +487,83 @@ async function submitCorrection() {
   }
 }
 
+const llmLoading = ref(false)
+const llmReviewResult = ref(null)
+
+const FIELD_LABEL_MAP = {
+  studentNo: '学号',
+  name: '姓名',
+  gender: '性别',
+  college: '学院',
+  major: '专业',
+  className: '班级',
+  enrollmentDate: '入学日期',
+  duration: '学制',
+  totalCredits: '总学分',
+  avgScore: '平均学分绩',
+  gpa: 'GPA',
+  cet4Score: 'CET4',
+  cet6Score: 'CET6',
+  peScore: '体测'
+}
+
+function normVal(v) {
+  if (v == null || v === '') return ''
+  const s = String(v).trim()
+  const n = Number(s)
+  if (!Number.isNaN(n) && s !== '') return String(Number(n.toFixed(2)))
+  return s.replace(/\s+/g, '')
+}
+
+const llmDiffs = computed(() => {
+  const parsed = llmReviewResult.value?.parsed || null
+  if (!parsed) return []
+  const out = []
+  for (const [field, llmVal] of Object.entries(parsed)) {
+    if (llmVal == null || llmVal === '') continue
+    const curVal = form[field]
+    if (normVal(curVal) !== normVal(llmVal)) {
+      out.push({ field, label: FIELD_LABEL_MAP[field] || field, ocrValue: curVal, llmValue: llmVal })
+    }
+  }
+  return out
+})
+
+function applyLlmField(field, val) {
+  if (['totalCredits', 'avgScore', 'gpa', 'peScore', 'cet4Score', 'cet6Score'].includes(field)) {
+    const n = Number(val)
+    form[field] = Number.isNaN(n) ? val : n
+  } else {
+    form[field] = String(val)
+  }
+  ElMessage.success(`已将「${FIELD_LABEL_MAP[field] || field}」更新为 ${val}（记得点保存校对）`)
+}
+
+function applyAllLlmDiffs() {
+  for (const d of llmDiffs.value) {
+    applyLlmField(d.field, d.llmValue)
+  }
+}
+
+async function runLlmReview() {
+  if (!detail.value?.docId) return
+  llmLoading.value = true
+  try {
+    const res = await request.post(`/document/${detail.value.docId}/llm-review`)
+    if (!res.data?.ok) {
+      ElMessage.warning(res.data?.error || 'DeepSeek 复核失败')
+      return
+    }
+    llmReviewResult.value = res.data
+    if (llmDiffs.value.length === 0) ElMessage.success('DeepSeek 复核完成：全部字段一致！')
+    else ElMessage.warning(`DeepSeek 复核发现 ${llmDiffs.value.length} 项差异，请确认`)
+  } finally {
+    llmLoading.value = false
+  }
+}
+
 watch(() => activeFileId.value, () => { verifyResult.value = null })
-watch(() => route.params.id, loadDetail, { immediate: true })
+watch(() => route.params.id, () => { llmReviewResult.value = null; loadDetail() }, { immediate: true })
 </script>
 
 <style scoped>
@@ -561,6 +673,22 @@ watch(() => route.params.id, loadDetail, { immediate: true })
 .is-low-conf :deep(.el-input__wrapper) {
   box-shadow: 0 0 0 1px #f59e0b inset;
   background: #fffbeb;
+}
+
+.llm-diff-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
+  padding: 4px 0;
+  border-bottom: 1px dashed #fde68a;
+}
+
+.llm-field {
+  min-width: 72px;
+  font-weight: 600;
+  color: #92400e;
 }
 
 @media (max-width: 1100px) {

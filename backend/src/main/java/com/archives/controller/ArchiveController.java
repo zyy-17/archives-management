@@ -91,6 +91,12 @@ public class ArchiveController {
     }
 
     @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping("/document/{docId}/llm-review")
+    public Result<Map<String, Object>> llmReview(@PathVariable Long docId) {
+        return Result.ok(archiveService.llmReviewDocument(docId));
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
     @PutMapping("/document/{docId}/proofread")
     public Result<DocumentDetailView> proofread(@PathVariable Long docId,
                                                 @Valid @RequestBody ProofreadRequest req,

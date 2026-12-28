@@ -8,10 +8,11 @@ import threading
 from typing import Any
 
 import fitz  # PyMuPDF
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, Query, UploadFile
 from PIL import Image
 from rapidocr_onnxruntime import RapidOCR
 
+from llm_fallback import is_llm_enabled, parse_with_deepseek
 from parser import load_templates, parse_transcript_image, parse_transcript_pdf_bytes
 
 app = FastAPI(title="Archives Local RapidOCR Service", version="2.0.0")
@@ -48,7 +49,24 @@ def _load_image_from_bytes(data: bytes, filename: str) -> Image.Image:
 @app.get("/health")
 def health() -> dict[str, Any]:
     engine_ready = _ocr_engine is not None
-    return {"status": "ok", "engineReady": engine_ready, "threads": _CPU_THREADS}
+    return {
+        "status": "ok",
+        "engineReady": engine_ready,
+        "threads": _CPU_THREADS,
+        "llmFallbackEnabled": is_llm_enabled(),
+    }
+
+
+@app.post("/ocr/llm-parse")
+def llm_parse(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """按需调用 DeepSeek 文本兜底接口解析 OCR 原始文本行。"""
+    lines = payload.get("lines") or []
+    if not isinstance(lines, list) or not lines:
+        raise HTTPException(status_code=400, detail="请提供 lines 文本行数组")
+    parsed, err = parse_with_deepseek([str(x) for x in lines])
+    if parsed is None:
+        return {"ok": False, "error": err, "parsed": {}}
+    return {"ok": True, "parsed": parsed}
 
 
 @app.get("/templates")

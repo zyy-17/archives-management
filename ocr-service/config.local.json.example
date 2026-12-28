@@ -1,0 +1,6 @@
+{
+  "deepseekApiKey": "sk-替换为你的DeepSeek_API_Key",
+  "deepseekBaseUrl": "https://api.deepseek.com",
+  "deepseekModel": "deepseek-flash",
+  "timeoutSeconds": 20
+}

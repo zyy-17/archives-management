@@ -20,6 +20,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from courses import cross_validate_summary, extract_courses_from_result
+from llm_fallback import is_llm_enabled, parse_with_deepseek
 from preprocess import deskew_pil_image, enhance_bgr_for_ocr
 
 TEMPLATES_PATH = Path(__file__).resolve().parent / "templates.json"
@@ -505,6 +506,7 @@ def _finalize_result(
     template_id: str | None = None,
     courses: list[dict[str, Any]] | None = None,
     cross_validation: dict[str, Any] | None = None,
+    llm_comparison: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     for key, label in [
         ("studentNo", "学号"),
@@ -543,6 +545,7 @@ def _finalize_result(
         "fieldMeta": field_meta,
         "courses": courses,
         "crossValidation": cross_validation,
+        "llmComparison": llm_comparison,
         "warnings": warnings,
         "preprocessApplied": preprocess_applied or [],
         "rawHeaderLines": [_mask_sensitive(s) for s in header_lines],
@@ -705,6 +708,36 @@ def _parse_orientation_fallback(
     return best_data, best_lines, best_angle
 
 
+def _norm_compare_val(val: Any) -> str:
+    if val is None or val == "":
+        return ""
+    s = str(val).strip()
+    try:
+        num = float(s)
+        if num.is_integer():
+            return str(int(num))
+        return f"{num:.2f}".rstrip("0").rstrip(".")
+    except ValueError:
+        return s.replace(" ", "")
+
+
+def _compare_ocr_and_llm(ocr_parsed: dict[str, Any], llm_parsed: dict[str, Any]) -> dict[str, Any]:
+    diffs: list[dict[str, Any]] = []
+    for k, v_llm in llm_parsed.items():
+        if v_llm is None or v_llm == "":
+            continue
+        v_ocr = ocr_parsed.get(k)
+        if v_ocr is None or v_ocr == "":
+            continue
+        if _norm_compare_val(v_ocr) != _norm_compare_val(v_llm):
+            diffs.append({"field": k, "ocrValue": v_ocr, "llmValue": v_llm})
+    return {
+        "status": "DIFF" if diffs else "MATCH",
+        "diffs": diffs,
+        "llmParsed": llm_parsed,
+    }
+
+
 def parse_transcript_image(
     ocr_engine: Any,
     img: Image.Image,
@@ -826,9 +859,41 @@ def parse_transcript_image(
             warnings.append(f"课程明细解析跳过: {exc}")
 
     parsed = {**header_data, **summary_data}
+    all_lines = header_lines + (summary_lines if summary_lines is not header_lines else []) if strategy == "roi" else full_lines
+    prelim_meta = _build_field_meta(parsed, all_lines)
+    llm_comparison: dict[str, Any] | None = None
+
+    # 可选 DeepSeek 双校验兜底：仅当核心字段缺失 OR 任一核心字段置信度 < 0.92 且已配置 Key 时触发
+    # 只发送已脱敏的 OCR 文本行（绝不发送原图或明文身份证号）
+    core_fields = ("studentNo", "name", "college", "major", "className")
+    missing_core = [k for k in core_fields if not parsed.get(k)]
+    low_conf_core = [
+        k for k in core_fields
+        if prelim_meta.get(k) and float(prelim_meta[k].get("score", 1.0)) < 0.92
+    ]
+    if (missing_core or low_conf_core) and is_llm_enabled():
+        candidate_lines = full_lines if strategy.startswith(("fallback", "rotate")) else (header_lines + summary_lines)
+        masked_texts = [_mask_sensitive(l["text"]) for l in candidate_lines if l.get("text")]
+        llm_data, llm_err = parse_with_deepseek(masked_texts)
+        if llm_data:
+            llm_comparison = _compare_ocr_and_llm(parsed, llm_data)
+            _merge_missing(parsed, llm_data)
+            filled = [k for k in missing_core if parsed.get(k)]
+            if filled:
+                preprocess_applied.append("deepseek_fallback")
+                warnings.append(f"已通过 DeepSeek 兜底补齐字段: {', '.join(filled)}")
+            if llm_comparison["status"] == "DIFF":
+                diff_names = ", ".join(d["field"] for d in llm_comparison["diffs"])
+                warnings.append(f"DeepSeek 双校验发现差异字段: {diff_names}，建议人工复核")
+            elif low_conf_core:
+                warnings.append("DeepSeek 双校验与 OCR 结果一致")
+            if filled or low_conf_core:
+                strategy = f"{strategy}+llm"
+        elif llm_err:
+            warnings.append(f"DeepSeek 兜底跳过: {llm_err}")
+
     cv_res = cross_validate_summary(parsed, courses)
 
-    all_lines = header_lines + (summary_lines if summary_lines is not header_lines else []) if strategy == "roi" else full_lines
     raw_h = [l["text"] for l in (full_lines if strategy.startswith(("fallback", "rotate")) else header_lines)]
     raw_s = [] if (is_portrait or strategy.startswith(("fallback", "rotate"))) else [l["text"] for l in summary_lines]
     return _finalize_result(
@@ -844,4 +909,5 @@ def parse_transcript_image(
         template_id=template_id,
         courses=courses,
         cross_validation=cv_res,
+        llm_comparison=llm_comparison,
     )

@@ -314,6 +314,37 @@ public class ArchiveService {
         return toUploadItemView(doc, file, resolved);
     }
 
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> llmReviewDocument(Long docId) {
+        ArchiveDocument doc = docMapper.selectById(docId);
+        if (doc == null) throw new BizException(404, "档案记录不存在");
+        if (isBlank(doc.getOcrRawJson())) {
+            throw new BizException("该档案暂无 OCR 原始文本行，请先执行 OCR 识别");
+        }
+        List<String> lines = new ArrayList<>();
+        try {
+            Map<String, Object> raw = objectMapper.readValue(doc.getOcrRawJson(), Map.class);
+            Object h = raw.get("rawHeaderLines");
+            Object s = raw.get("rawSummaryLines");
+            if (h instanceof List<?> list) {
+                for (Object item : list) {
+                    if (item != null && !item.toString().isBlank()) lines.add(item.toString());
+                }
+            }
+            if (s instanceof List<?> list) {
+                for (Object item : list) {
+                    if (item != null && !item.toString().isBlank()) lines.add(item.toString());
+                }
+            }
+        } catch (Exception e) {
+            throw new BizException("解析 OCR 原始文本失败: " + e.getMessage());
+        }
+        if (lines.isEmpty()) {
+            throw new BizException("该档案 OCR 原始文本为空，无法执行 DeepSeek 复核");
+        }
+        return ocrClient.llmParseLines(lines);
+    }
+
     public UploadItemView recognizeDocument(Long docId, AuthUser operator) {
         ArchiveDocument doc = docMapper.selectById(docId);
         if (doc == null) throw new BizException(404, "档案记录不存在");

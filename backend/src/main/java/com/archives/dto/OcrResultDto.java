@@ -18,6 +18,7 @@ public class OcrResultDto {
     private Map<String, FieldMeta> fieldMeta;
     private List<CourseItem> courses;
     private CrossValidation crossValidation;
+    private Map<String, Object> llmComparison;
     private List<String> warnings;
     private List<String> preprocessApplied;
     private List<String> rawHeaderLines;
