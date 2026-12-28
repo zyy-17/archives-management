@@ -426,14 +426,6 @@ cd ../frontend && npm run build
 
 ---
 
-## 🤝 参与贡献
-
-欢迎提交 Issue 与 Pull Request：
-1. Fork 本仓库
-2. 创建特性分支（`git checkout -b feat/your-feature`）
-3. 提交更改（`git commit -m "feat:描述你的改动"`）
-4. 推送分支并发起 Pull Request
-
 ## 📄 开源说明
 
 本项目仅供学习与交流使用。如需在生产环境部署，请务必修改所有默认口令与密钥，并确保符合所在地区的数据安全与隐私合规要求。
