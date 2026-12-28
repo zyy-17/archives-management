@@ -6,10 +6,12 @@ import com.archives.dto.ArchiveDtos.*;
 import com.archives.dto.OcrResultDto;
 import com.archives.entity.ArchiveDocument;
 import com.archives.entity.ArchiveFile;
+import com.archives.entity.StudentCourse;
 import com.archives.entity.StudentProfile;
 import com.archives.entity.SysUser;
 import com.archives.mapper.ArchiveDocumentMapper;
 import com.archives.mapper.ArchiveFileMapper;
+import com.archives.mapper.StudentCourseMapper;
 import com.archives.mapper.StudentProfileMapper;
 import com.archives.mapper.SysUserMapper;
 import com.archives.security.AuthUser;
@@ -52,6 +54,7 @@ public class ArchiveService {
     private final StudentProfileMapper studentMapper;
     private final ArchiveDocumentMapper docMapper;
     private final ArchiveFileMapper fileMapper;
+    private final StudentCourseMapper courseMapper;
     private final FileStorageService storageService;
     private final OcrClient ocrClient;
     private final ArchiveProperties properties;
@@ -210,6 +213,28 @@ public class ArchiveService {
         return out;
     }
 
+    public UploadItemView processSingleUploadedBytes(byte[] bytes,
+                                                     String origName,
+                                                     String mode,
+                                                     String docType,
+                                                     Long studentId,
+                                                     String title,
+                                                     AuthUser operator) {
+        String normalizedMode = "MANUAL".equalsIgnoreCase(mode) ? "MANUAL" : "AUTO_OCR";
+        String normalizedType = normalizeDocType(docType);
+        StudentProfile targetStudent = null;
+        if ("MANUAL".equals(normalizedMode)) {
+            if (studentId == null) {
+                throw new BizException("指定学生上传模式下必须选择目标学生");
+            }
+            targetStudent = studentMapper.selectById(studentId);
+            if (targetStudent == null) {
+                throw new BizException(404, "指定的学生不存在");
+            }
+        }
+        return handleSingleFile(bytes, origName, normalizedMode, normalizedType, targetStudent, title, operator);
+    }
+
     private UploadItemView handleSingleFile(byte[] bytes,
                                             String originalName,
                                             String mode,
@@ -323,7 +348,12 @@ public class ArchiveService {
             }
 
             StudentProfile student = upsertStudentFromOcr(parsed);
+            saveCoursesFromOcr(doc.getId(), student.getId(), ocr.getCourses());
             String note = "OCR 自动识别归档（" + ocr.getStrategy() + ", " + ocr.getElapsedMs() + "ms）";
+            if (ocr.getCrossValidation() != null && ocr.getCrossValidation().getCourseCount() != null
+                    && ocr.getCrossValidation().getCourseCount() > 0) {
+                note += "；" + ocr.getCrossValidation().getCourseCount() + " 门课程";
+            }
             if (ocr.getWarnings() != null && !ocr.getWarnings().isEmpty()) {
                 note += "；" + String.join("；", ocr.getWarnings());
             }
@@ -333,6 +363,26 @@ public class ArchiveService {
             doc.setStatus("FAILED");
             doc.setRemark(truncate("OCR 失败: " + e.getMessage(), 480));
             docMapper.updateById(doc);
+        }
+    }
+
+    private void saveCoursesFromOcr(Long docId, Long studentId, List<OcrResultDto.CourseItem> courses) {
+        if (docId == null || courses == null || courses.isEmpty()) return;
+        courseMapper.delete(new LambdaQueryWrapper<StudentCourse>().eq(StudentCourse::getDocumentId, docId));
+        for (OcrResultDto.CourseItem item : courses) {
+            if (item == null || isBlank(item.getCourseName())) continue;
+            StudentCourse c = new StudentCourse();
+            c.setDocumentId(docId);
+            c.setStudentId(studentId);
+            c.setTerm(defaultStr(item.getTerm(), ""));
+            c.setCourseName(truncate(item.getCourseName(), 120));
+            c.setCredit(item.getCredit());
+            c.setCourseType(defaultStr(item.getCourseType(), ""));
+            c.setScore(defaultStr(item.getScore(), ""));
+            c.setMakeupScore(item.getMakeupScore());
+            c.setStatus(defaultStr(item.getStatus(), "正常"));
+            c.setConfidence(item.getConfidence());
+            courseMapper.insert(c);
         }
     }
 

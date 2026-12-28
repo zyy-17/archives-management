@@ -13,7 +13,16 @@
 
       <WatermarkOverlay v-else :text="watermarkText">
         <div class="img-stage" @click="showViewer = true" title="点击放大查看">
-          <img :src="blobUrl" :alt="file.displayName" class="preview-img" />
+          <div class="img-wrap">
+            <img :src="blobUrl" :alt="file.displayName" class="preview-img" />
+            <div
+              v-if="highlightStyle"
+              class="bbox-highlight"
+              :style="highlightStyle"
+            >
+              <span v-if="highlightLabel" class="bbox-label">{{ highlightLabel }}</span>
+            </div>
+          </div>
           <span class="zoom-tip"><el-icon><ZoomIn /></el-icon> 点击灯箱查看（支持缩放/旋转）</span>
         </div>
       </WatermarkOverlay>
@@ -35,7 +44,22 @@ import { fetchAuthorizedBlobUrl } from '@/utils/fileHelper'
 
 const props = defineProps({
   file: { type: Object, required: true },
-  watermarkText: { type: String, default: '' }
+  watermarkText: { type: String, default: '' },
+  highlightBbox: { type: Array, default: null },
+  highlightLabel: { type: String, default: '' }
+})
+
+const highlightStyle = computed(() => {
+  const b = props.highlightBbox
+  if (!Array.isArray(b) || b.length !== 4) return null
+  const [x1, y1, x2, y2] = b.map(Number)
+  if ([x1, y1, x2, y2].some((v) => Number.isNaN(v))) return null
+  return {
+    left: `${(x1 * 100).toFixed(2)}%`,
+    top: `${(y1 * 100).toFixed(2)}%`,
+    width: `${Math.max(1, (x2 - x1) * 100).toFixed(2)}%`,
+    height: `${Math.max(1.2, (y2 - y1) * 100).toFixed(2)}%`
+  }
 })
 
 const loading = ref(false)
@@ -104,12 +128,44 @@ onBeforeUnmount(revoke)
   justify-content: center;
 }
 
+.img-wrap {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+  line-height: 0;
+}
+
 .preview-img {
   width: 100%;
   max-height: 620px;
   object-fit: contain;
   display: block;
   border-radius: 6px;
+}
+
+.bbox-highlight {
+  position: absolute;
+  border: 1.5px solid #ef4444;
+  background: rgba(239, 68, 68, 0.12);
+  border-radius: 3px;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.18);
+  transition: all 0.18s ease;
+  z-index: 5;
+}
+
+.bbox-label {
+  position: absolute;
+  top: -19px;
+  left: 0;
+  padding: 1px 5px;
+  line-height: 1.25;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #fff;
+  background: #ef4444;
+  border-radius: 3px;
+  white-space: nowrap;
 }
 
 .zoom-tip {

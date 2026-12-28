@@ -10,6 +10,14 @@
       </div>
       <div class="header-actions">
         <el-button
+          v-if="!auth.isAdmin && detail"
+          type="warning"
+          plain
+          @click="openCorrectionDialog"
+        >
+          <el-icon><EditPen /></el-icon>申请纠错
+        </el-button>
+        <el-button
           v-if="firstFile"
           type="primary"
           @click="downloadAuthorizedFile(firstFile.id, firstFile.displayName)"
@@ -38,7 +46,13 @@
           </el-radio-group>
         </div>
 
-        <SecureFilePreview v-if="activeFile" :file="activeFile" :watermark-text="watermarkText" />
+        <SecureFilePreview
+          v-if="activeFile"
+          :file="activeFile"
+          :watermark-text="watermarkText"
+          :highlight-bbox="activeHighlightBbox"
+          :highlight-label="activeHighlightLabel"
+        />
 
         <div v-if="activeFile" class="file-meta mono">
           <span>展示名：{{ activeFile.displayName }}</span>
@@ -79,27 +93,34 @@
 
           <el-form v-if="auth.isAdmin" :model="form" label-width="88px" size="small">
             <div class="two-col">
-              <el-form-item label="学号"><el-input v-model="form.studentNo" /></el-form-item>
-              <el-form-item label="姓名"><el-input v-model="form.name" /></el-form-item>
-              <el-form-item label="性别">
-                <el-select v-model="form.gender" clearable style="width: 100%">
+              <el-form-item :class="fieldClass('studentNo')" label="学号" @click="selectField('studentNo', '学号')"><el-input v-model="form.studentNo" @focus="selectField('studentNo', '学号')" /></el-form-item>
+              <el-form-item :class="fieldClass('name')" label="姓名" @click="selectField('name', '姓名')"><el-input v-model="form.name" @focus="selectField('name', '姓名')" /></el-form-item>
+              <el-form-item :class="fieldClass('gender')" label="性别" @click="selectField('gender', '性别')">
+                <el-select v-model="form.gender" clearable style="width: 100%" @focus="selectField('gender', '性别')">
                   <el-option label="男" value="男" />
                   <el-option label="女" value="女" />
                 </el-select>
               </el-form-item>
-              <el-form-item label="学制"><el-input v-model="form.duration" /></el-form-item>
-              <el-form-item label="学院"><el-input v-model="form.college" /></el-form-item>
-              <el-form-item label="专业"><el-input v-model="form.major" /></el-form-item>
-              <el-form-item label="班级"><el-input v-model="form.className" /></el-form-item>
-              <el-form-item label="入学日期">
-                <el-date-picker v-model="form.enrollmentDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+              <el-form-item :class="fieldClass('duration')" label="学制" @click="selectField('duration', '学制')"><el-input v-model="form.duration" @focus="selectField('duration', '学制')" /></el-form-item>
+              <el-form-item :class="fieldClass('college')" label="学院" @click="selectField('college', '学院')"><el-input v-model="form.college" @focus="selectField('college', '学院')" /></el-form-item>
+              <el-form-item :class="fieldClass('major')" label="专业" @click="selectField('major', '专业')"><el-input v-model="form.major" @focus="selectField('major', '专业')" /></el-form-item>
+              <el-form-item :class="fieldClass('className')" label="班级" @click="selectField('className', '班级')"><el-input v-model="form.className" @focus="selectField('className', '班级')" /></el-form-item>
+              <el-form-item :class="fieldClass('enrollmentDate')" label="入学日期" @click="selectField('enrollmentDate', '入学日期')">
+                <el-date-picker v-model="form.enrollmentDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" @focus="selectField('enrollmentDate', '入学日期')" />
               </el-form-item>
-              <el-form-item label="总学分"><el-input-number v-model="form.totalCredits" :precision="2" :min="0" style="width: 100%" /></el-form-item>
-              <el-form-item label="平均学分绩"><el-input-number v-model="form.avgScore" :precision="2" :min="0" :max="100" style="width: 100%" /></el-form-item>
-              <el-form-item label="GPA"><el-input-number v-model="form.gpa" :precision="2" :step="0.1" :min="0" :max="5" style="width: 100%" /></el-form-item>
-              <el-form-item label="体测"><el-input-number v-model="form.peScore" :precision="1" :min="0" :max="120" style="width: 100%" /></el-form-item>
-              <el-form-item label="CET4"><el-input-number v-model="form.cet4Score" :min="0" :max="710" style="width: 100%" /></el-form-item>
-              <el-form-item label="CET6"><el-input-number v-model="form.cet6Score" :min="0" :max="710" style="width: 100%" /></el-form-item>
+              <el-form-item :class="fieldClass('totalCredits')" label="总学分" @click="selectField('totalCredits', '总学分')"><el-input-number v-model="form.totalCredits" :precision="2" :min="0" style="width: 100%" @focus="selectField('totalCredits', '总学分')" /></el-form-item>
+              <el-form-item :class="fieldClass('avgScore')" label="平均学分绩" @click="selectField('avgScore', '平均学分绩')"><el-input-number v-model="form.avgScore" :precision="2" :min="0" :max="100" style="width: 100%" @focus="selectField('avgScore', '平均学分绩')" /></el-form-item>
+              <el-form-item :class="fieldClass('gpa')" label="GPA" @click="selectField('gpa', 'GPA')"><el-input-number v-model="form.gpa" :precision="2" :step="0.1" :min="0" :max="5" style="width: 100%" @focus="selectField('gpa', 'GPA')" /></el-form-item>
+              <el-form-item :class="fieldClass('peScore')" label="体测" @click="selectField('peScore', '体测')"><el-input-number v-model="form.peScore" :precision="1" :min="0" :max="120" style="width: 100%" @focus="selectField('peScore', '体测')" /></el-form-item>
+              <el-form-item :class="fieldClass('cet4Score')" label="CET4" @click="selectField('cet4Score', 'CET4')"><el-input-number v-model="form.cet4Score" :min="0" :max="710" style="width: 100%" @focus="selectField('cet4Score', 'CET4')" /></el-form-item>
+              <el-form-item :class="fieldClass('cet6Score')" label="CET6" @click="selectField('cet6Score', 'CET6')"><el-input-number v-model="form.cet6Score" :min="0" :max="710" style="width: 100%" @focus="selectField('cet6Score', 'CET6')" /></el-form-item>
+            </div>
+            <div v-if="activeFieldInfo" class="field-hint">
+              当前定位：<b>{{ activeHighlightLabel }}</b>
+              <span v-if="activeFieldInfo.score != null" :class="activeFieldInfo.score < 0.9 ? 'conf-low' : 'conf-hi'">
+                （单字段置信度 {{ (activeFieldInfo.score * 100).toFixed(1) }}%）
+              </span>
+              <el-button link size="small" style="margin-left: 8px" @click="clearHighlight">清除高亮</el-button>
             </div>
             <el-form-item label="说明"><span class="muted">{{ detail.remark || '-' }}</span></el-form-item>
             <div style="text-align: right">
@@ -146,7 +167,7 @@
         <el-collapse v-if="auth.isAdmin && parsedOcrRaw" class="page-card ocr-raw-box">
           <el-collapse-item title="查看 OCR 原始识别行（排错用）" name="raw">
             <div class="raw-section">
-              <div class="raw-title">头部行（策略：{{ parsedOcrRaw.strategy }}，耗时：{{ parsedOcrRaw.elapsedMs }} ms）</div>
+              <div class="raw-title">头部行（模板：{{ parsedOcrRaw.templateId || '-' }}，策略：{{ parsedOcrRaw.strategy }}，耗时：{{ parsedOcrRaw.elapsedMs }} ms）</div>
               <p v-for="(l, i) in parsedOcrRaw.rawHeaderLines || []" :key="'h' + i" class="raw-line mono">{{ l }}</p>
               <div class="raw-title" style="margin-top: 8px">汇总行</div>
               <p v-for="(l, i) in parsedOcrRaw.rawSummaryLines || []" :key="'s' + i" class="raw-line mono">{{ l }}</p>
@@ -158,6 +179,57 @@
         </el-collapse>
       </div>
     </div>
+
+    <!-- 课程明细 -->
+    <div v-if="detail && parsedOcrRaw?.courses?.length" class="page-card" style="margin-top: 18px">
+      <div class="card-head">
+        <h3>课程明细（共 {{ parsedOcrRaw.courses.length }} 门）</h3>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+          <el-input v-model="courseKw" size="small" clearable placeholder="搜索课程名" style="width: 180px" />
+        </div>
+      </div>
+
+      <el-table :data="filteredCourses" stripe size="small" max-height="360">
+        <el-table-column prop="courseName" label="课程名称" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="credit" label="学分" width="75" align="center" />
+        <el-table-column prop="courseType" label="属性" width="80" align="center" />
+        <el-table-column prop="score" label="成绩" width="80" align="center" />
+        <el-table-column prop="makeupScore" label="补考" width="75" align="center">
+          <template #default="{ row }">{{ row.makeupScore || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.status === '挂科' ? 'danger' : row.status === '补考通过' ? 'warning' : 'success'" effect="light">
+              {{ row.status }}
+            </el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <!-- 学生纠错申请弹窗 -->
+    <el-dialog v-model="corrDialog" title="申请档案信息纠错" width="min(460px, 92vw)" destroy-on-close>
+      <el-form label-position="top" size="small">
+        <el-form-item label="有误字段">
+          <el-select v-model="corrForm.fieldName" style="width: 100%" @change="syncCorrCurrentVal">
+            <el-option v-for="f in CORR_FIELDS" :key="f.key" :label="f.label" :value="f.key" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="当前记录值">
+          <el-input :model-value="corrForm.currentValue" disabled />
+        </el-form-item>
+        <el-form-item label="建议修改为">
+          <el-input v-model="corrForm.suggestedValue" placeholder="请输入正确的内容" />
+        </el-form-item>
+        <el-form-item label="原因说明">
+          <el-input v-model="corrForm.reason" type="textarea" :rows="3" placeholder="请简述错误原因（如 OCR 识别有误）" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="corrDialog = false">取消</el-button>
+        <el-button type="primary" :loading="corrSubmitting" @click="submitCorrection">提交申请</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -287,6 +359,97 @@ async function verifyIntegrity() {
   }
 }
 
+const activeField = ref('')
+const activeHighlightLabel = ref('')
+const courseKw = ref('')
+
+const activeFieldInfo = computed(() => {
+  if (!activeField.value) return null
+  return parsedOcrRaw.value?.fieldMeta?.[activeField.value] || null
+})
+
+const activeHighlightBbox = computed(() => activeFieldInfo.value?.bbox || null)
+
+function selectField(field, label) {
+  activeField.value = field
+  activeHighlightLabel.value = label
+}
+
+function clearHighlight() {
+  activeField.value = ''
+  activeHighlightLabel.value = ''
+}
+
+function fieldClass(field) {
+  const meta = parsedOcrRaw.value?.fieldMeta?.[field]
+  if (!meta) return ''
+  return Number(meta.score) < 0.9 ? 'is-low-conf' : ''
+}
+
+const filteredCourses = computed(() => {
+  const list = parsedOcrRaw.value?.courses || []
+  const kw = courseKw.value.trim().toLowerCase()
+  if (!kw) return list
+  return list.filter((c) =>
+    (c.courseName || '').toLowerCase().includes(kw) ||
+    (c.term || '').toLowerCase().includes(kw)
+  )
+})
+
+const CORR_FIELDS = [
+  { key: 'name', label: '姓名' },
+  { key: 'gender', label: '性别' },
+  { key: 'college', label: '学院' },
+  { key: 'major', label: '专业' },
+  { key: 'className', label: '班级' },
+  { key: 'enrollmentDate', label: '入学日期' },
+  { key: 'duration', label: '学制' },
+  { key: 'totalCredits', label: '总学分' },
+  { key: 'avgScore', label: '平均学分绩' },
+  { key: 'gpa', label: 'GPA' },
+  { key: 'cet4Score', label: 'CET4' },
+  { key: 'cet6Score', label: 'CET6' },
+  { key: 'peScore', label: '体测成绩' }
+]
+const corrDialog = ref(false)
+const corrSubmitting = ref(false)
+const corrForm = reactive({ fieldName: 'name', currentValue: '', suggestedValue: '', reason: '' })
+
+function syncCorrCurrentVal() {
+  const s = detail.value?.student || {}
+  const val = s[corrForm.fieldName]
+  corrForm.currentValue = val == null ? '' : String(val)
+}
+
+function openCorrectionDialog() {
+  corrForm.fieldName = 'name'
+  corrForm.suggestedValue = ''
+  corrForm.reason = ''
+  syncCorrCurrentVal()
+  corrDialog.value = true
+}
+
+async function submitCorrection() {
+  if (!corrForm.suggestedValue.trim()) {
+    ElMessage.warning('请填写建议修改的值')
+    return
+  }
+  corrSubmitting.value = true
+  try {
+    await request.post('/correction', {
+      documentId: detail.value.docId,
+      fieldName: corrForm.fieldName,
+      currentValue: corrForm.currentValue,
+      suggestedValue: corrForm.suggestedValue.trim(),
+      reason: corrForm.reason.trim()
+    })
+    ElMessage.success('纠错申请已提交，请等待管理员审核')
+    corrDialog.value = false
+  } finally {
+    corrSubmitting.value = false
+  }
+}
+
 watch(() => activeFileId.value, () => { verifyResult.value = null })
 watch(() => route.params.id, loadDetail, { immediate: true })
 </script>
@@ -377,6 +540,28 @@ watch(() => route.params.id, loadDetail, { immediate: true })
 .raw-line { margin: 2px 0; font-size: 11.5px; color: #475569; word-break: break-all; }
 .raw-warn { margin-top: 8px; font-size: 12px; color: #d97706; }
 .muted { color: #64748b; font-size: 12px; }
+.conf-hi { color: #059669; font-weight: 600; }
+.conf-low { color: #d97706; font-weight: 600; }
+
+.field-hint {
+  margin: 2px 0 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 12px;
+  color: #334155;
+}
+
+.is-low-conf :deep(.el-form-item__label) {
+  color: #d97706;
+  font-weight: 600;
+}
+
+.is-low-conf :deep(.el-input__wrapper) {
+  box-shadow: 0 0 0 1px #f59e0b inset;
+  background: #fffbeb;
+}
 
 @media (max-width: 1100px) {
   .detail-grid { grid-template-columns: 1fr; }

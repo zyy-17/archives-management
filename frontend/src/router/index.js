@@ -54,6 +54,18 @@ const routes = [
         name: 'AuditLogs',
         component: () => import('@/views/AuditLogs.vue'),
         meta: { role: 'ADMIN', title: '操作日志', group: '系统审计' }
+      },
+      {
+        path: 'roster/check',
+        name: 'RosterCheck',
+        component: () => import('@/views/RosterCheck.vue'),
+        meta: { role: 'ADMIN', title: '花名册核对', group: '管理员工作台' }
+      },
+      {
+        path: 'corrections',
+        name: 'CorrectionRequests',
+        component: () => import('@/views/CorrectionRequests.vue'),
+        meta: { title: '纠错申请', group: '档案管理' }
       }
     ]
   },

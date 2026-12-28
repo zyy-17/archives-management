@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "templates": [
+    {
+      "id": "landscape_standard",
+      "name": "横版标准学生成绩单（存档）",
+      "orientation": "landscape",
+      "headerRoi": [0.0, 0.068, 1.0, 0.118],
+      "headerMaxWidth": 1800,
+      "headerWideRoi": [0.0, 0.03, 1.0, 0.15],
+      "headerWideMaxWidth": 1800,
+      "summaryRoi": [0.62, 0.48, 0.98, 0.80],
+      "summaryMaxWidth": 960,
+      "summaryAltRoi": [0.34, 0.50, 0.98, 0.84],
+      "summaryAltMaxWidth": 960,
+      "courseRoi": [0.01, 0.118, 0.99, 0.82],
+      "courseMaxWidth": 2200,
+      "courseColumns": 3
+    },
+    {
+      "id": "portrait_card",
+      "name": "竖版学生成绩卡（表格型）",
+      "orientation": "portrait",
+      "headerRoi": [0.0, 0.02, 1.0, 0.28],
+      "headerMaxWidth": 1800,
+      "summaryRoi": [0.0, 0.02, 1.0, 0.28],
+      "summaryMaxWidth": 1800,
+      "courseRoi": [0.0, 0.26, 1.0, 0.92],
+      "courseMaxWidth": 1800,
+      "courseColumns": 1
+    }
+  ]
+}

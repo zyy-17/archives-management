@@ -4,6 +4,8 @@ import com.archives.common.Result;
 import com.archives.dto.ArchiveDtos.*;
 import com.archives.security.AuthUser;
 import com.archives.service.ArchiveService;
+import com.archives.service.BatchUploadService;
+import com.archives.service.BatchUploadService.BatchJob;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
@@ -24,6 +26,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class ArchiveController {
     private final ArchiveService archiveService;
+    private final BatchUploadService batchUploadService;
 
     @PostMapping("/file/upload")
     public Result<List<UploadItemView>> upload(@RequestParam("files") MultipartFile[] files,
@@ -33,6 +36,21 @@ public class ArchiveController {
                                                @RequestParam(required = false) String title,
                                                @AuthenticationPrincipal AuthUser user) {
         return Result.ok(archiveService.uploadFiles(files, mode, docType, studentId, title, user));
+    }
+
+    @PostMapping("/file/upload/async")
+    public Result<BatchJob> uploadAsync(@RequestParam("files") MultipartFile[] files,
+                                        @RequestParam(defaultValue = "AUTO_OCR") String mode,
+                                        @RequestParam(defaultValue = "TRANSCRIPT") String docType,
+                                        @RequestParam(required = false) Long studentId,
+                                        @RequestParam(required = false) String title,
+                                        @AuthenticationPrincipal AuthUser user) {
+        return Result.ok(batchUploadService.startBatchUpload(files, mode, docType, studentId, title, user));
+    }
+
+    @GetMapping("/file/upload/batch/{batchId}")
+    public Result<BatchJob> getBatchStatus(@PathVariable String batchId) {
+        return Result.ok(batchUploadService.getBatchStatus(batchId));
     }
 
     @GetMapping("/file/uploads")

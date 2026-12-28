@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 import io
+import os
 import threading
 from typing import Any
 
 import fitz  # PyMuPDF
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from PIL import Image
 from rapidocr_onnxruntime import RapidOCR
 
-from parser import parse_transcript_image, parse_transcript_pdf_bytes
+from parser import load_templates, parse_transcript_image, parse_transcript_pdf_bytes
 
-app = FastAPI(title="Archives Local RapidOCR Service", version="1.0.0")
+app = FastAPI(title="Archives Local RapidOCR Service", version="2.0.0")
 
 _ocr_lock = threading.Lock()
 _ocr_engine: RapidOCR | None = None
+_CPU_THREADS = min(4, max(2, (os.cpu_count() or 2)))
 
 
 def _get_engine() -> RapidOCR:
@@ -24,7 +26,7 @@ def _get_engine() -> RapidOCR:
     if _ocr_engine is None:
         with _ocr_lock:
             if _ocr_engine is None:
-                _ocr_engine = RapidOCR(intra_op_num_threads=2)
+                _ocr_engine = RapidOCR(intra_op_num_threads=_CPU_THREADS)
     return _ocr_engine
 
 
@@ -46,11 +48,19 @@ def _load_image_from_bytes(data: bytes, filename: str) -> Image.Image:
 @app.get("/health")
 def health() -> dict[str, Any]:
     engine_ready = _ocr_engine is not None
-    return {"status": "ok", "engineReady": engine_ready}
+    return {"status": "ok", "engineReady": engine_ready, "threads": _CPU_THREADS}
+
+
+@app.get("/templates")
+def templates() -> dict[str, Any]:
+    return {"templates": load_templates()}
 
 
 @app.post("/ocr/transcript")
-def ocr_transcript(file: UploadFile = File(...)) -> dict[str, Any]:
+def ocr_transcript(
+    file: UploadFile = File(...),
+    include_courses: bool = Query(default=True, description="是否解析课程明细并做交叉校验"),
+) -> dict[str, Any]:
     filename = file.filename or "upload.jpg"
     data = file.file.read()
     if not data:
@@ -75,7 +85,7 @@ def ocr_transcript(file: UploadFile = File(...)) -> dict[str, Any]:
     engine = _get_engine()
     try:
         with _ocr_lock:
-            result = parse_transcript_image(engine, img)
+            result = parse_transcript_image(engine, img, include_courses=include_courses)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"OCR 识别内部异常: {exc}") from exc
     result["filename"] = filename

@@ -228,6 +228,8 @@ const navGroups = computed(() => {
         items: [
           { to: '/student/records', label: '成绩档案', icon: 'FolderOpened' },
           { to: '/file/upload', label: '上传文档', icon: 'UploadFilled' },
+          { to: '/roster/check', label: '花名册核对', icon: 'Checked' },
+          { to: '/corrections', label: '纠错审核', icon: 'EditPen' },
           { to: '/document/list', label: '文档列表', icon: 'Document' }
         ]
       },
@@ -240,7 +242,10 @@ const navGroups = computed(() => {
   return [
     {
       label: '档案管理',
-      items: [{ to: '/document/list', label: '我的档案', icon: 'Document' }]
+      items: [
+        { to: '/document/list', label: '我的档案', icon: 'Document' },
+        { to: '/corrections', label: '纠错申请', icon: 'EditPen' }
+      ]
     }
   ]
 })

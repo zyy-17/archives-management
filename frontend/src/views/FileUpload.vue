@@ -81,6 +81,24 @@
           </el-button>
         </div>
       </div>
+
+      <div v-if="batchJob" class="batch-panel">
+        <div class="batch-head">
+          <span>
+            <b>{{ batchJob.status === 'RUNNING' ? '正在异步批量识别…' : batchJob.status === 'COMPLETED' ? '本批次处理完成' : '批次异常中断' }}</b>
+            <span v-if="batchJob.currentFile" class="mono muted" style="margin-left: 8px">当前：{{ batchJob.currentFile }}</span>
+          </span>
+          <span class="mono">
+            {{ batchJob.processed }} / {{ batchJob.total }}
+            （归档 <b style="color:#059669">{{ batchJob.archived }}</b> · 重复 <b style="color:#d97706">{{ batchJob.duplicate }}</b> · 异常 <b style="color:#dc2626">{{ batchJob.failed }}</b>）
+          </span>
+        </div>
+        <el-progress
+          :percentage="batchPercent"
+          :status="batchJob.status === 'COMPLETED' ? 'success' : batchJob.status === 'FAILED' ? 'exception' : undefined"
+          :stroke-width="10"
+        />
+      </div>
     </div>
 
     <div class="page-card" style="margin-top: 18px">
@@ -178,7 +196,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/utils/request'
 import { STATUS_META, formatDateTime } from '@/utils/fileHelper'
@@ -215,6 +233,20 @@ async function loadUploads() {
   }
 }
 
+const batchJob = ref(null)
+let batchTimer = null
+const batchPercent = computed(() => {
+  if (!batchJob.value || !batchJob.value.total) return 0
+  return Math.min(100, Math.round((batchJob.value.processed / batchJob.value.total) * 100))
+})
+
+function stopBatchPoll() {
+  if (batchTimer) {
+    clearInterval(batchTimer)
+    batchTimer = null
+  }
+}
+
 async function startUpload() {
   if (mode.value === 'MANUAL' && !selectedStudentId.value) {
     ElMessage.warning('请先选择归档目标学生')
@@ -228,23 +260,33 @@ async function startUpload() {
   if (customTitle.value.trim()) fd.append('title', customTitle.value.trim())
 
   uploading.value = true
+  stopBatchPoll()
   try {
-    const res = await request.post('/file/upload', fd)
-    const ok = res.data.filter((i) => i.status === 'ARCHIVED').length
-    const dup = res.data.filter((i) => i.status === 'DUPLICATE').length
-    const fail = res.data.length - ok - dup
-    if (dup > 0 && ok === 0 && fail === 0) {
-      ElMessage.warning(res.data[0].remark || `检测到 ${dup} 份重复文件，已全部拦截`)
-    } else {
-      const parts = [`已归档 ${ok} 份`]
-      if (dup) parts.push(`重复已拦截 ${dup} 份`)
-      if (fail) parts.push(`待处理/异常 ${fail} 份`)
-      ElMessage.success(`处理完成：${parts.join('，')}`)
-    }
+    const res = await request.post('/file/upload/async', fd)
+    batchJob.value = res.data
     pendingFiles.value = []
-    await Promise.all([loadUploads(), loadOptions()])
-  } finally {
+    ElMessage.info(`已加入异步队列，共 ${res.data.total} 个文件，正在实时识别…`)
+    batchTimer = setInterval(async () => {
+      try {
+        const st = await request.get(`/file/upload/batch/${batchJob.value.batchId}`)
+        batchJob.value = st.data
+        if (st.data.status !== 'RUNNING') {
+          stopBatchPoll()
+          uploading.value = false
+          const d = st.data
+          ElMessage.success(`处理完成：已归档 ${d.archived} 份，重复 ${d.duplicate} 份，异常 ${d.failed} 份`)
+          await Promise.all([loadUploads(), loadOptions()])
+        } else {
+          loadUploads()
+        }
+      } catch {
+        stopBatchPoll()
+        uploading.value = false
+      }
+    }, 1200)
+  } catch (e) {
     uploading.value = false
+    throw e
   }
 }
 
@@ -305,6 +347,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopBatchPoll()
   mql?.removeEventListener?.('change', syncViewport)
   window.removeEventListener('resize', syncViewport)
 })
@@ -356,6 +399,23 @@ onBeforeUnmount(() => {
 .conf-hi { color: #059669; font-weight: 600; }
 .conf-low { color: #d97706; font-weight: 600; }
 .muted { color: #64748b; font-size: 12px; }
+
+.batch-panel {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.batch-head {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
 
 @media (max-width: 640px) {
   .m-type,

@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import argparse
+import csv
 import json
 import sys
 import time
@@ -16,9 +18,10 @@ from rapidocr_onnxruntime import RapidOCR
 
 from parser import parse_transcript_image
 
-SAMPLES_DIR = Path(r"D:\develop\java\archives-management\100张（学号单独编号）\100张")
-REPORT_PATH = Path(r"D:\develop\java\archives-management\docs\ocr-benchmark.md")
-JSON_PATH = Path(r"D:\develop\java\archives-management\docs\ocr-benchmark-detail.json")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_SAMPLES_DIR = REPO_ROOT / "samples"
+REPORT_PATH = REPO_ROOT / "docs" / "ocr-benchmark.md"
+JSON_PATH = REPO_ROOT / "docs" / "ocr-benchmark-detail.json"
 
 FIELDS = [
     ("studentNo", "学号"),
@@ -53,15 +56,37 @@ def _process_one(path_str: str) -> dict:
     return res
 
 
+def _load_ground_truth(samples_dir: Path) -> dict[str, str]:
+    csv_path = samples_dir / "_本班名单.csv"
+    if not csv_path.exists():
+        return {}
+    gt: dict[str, str] = {}
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f):
+            sno = (row.get("学号") or "").strip()
+            name = (row.get("姓名") or "").strip()
+            if sno:
+                gt[sno] = name
+    return gt
+
+
 def main() -> None:
-    limit = int(sys.argv[1]) if len(sys.argv) > 1 else 0
-    workers = int(sys.argv[2]) if len(sys.argv) > 2 else 4
-    files = sorted(SAMPLES_DIR.glob("*.jpg"))
+    ap = argparse.ArgumentParser(description="只读压测成绩单 OCR 样本并生成报告")
+    ap.add_argument("--dir", type=Path, default=DEFAULT_SAMPLES_DIR, help="样本图片目录")
+    ap.add_argument("--limit", type=int, default=0, help="仅测试前 N 张（0 表示全量）")
+    ap.add_argument("--workers", type=int, default=4, help="并行进程数")
+    args = ap.parse_args()
+
+    samples_dir: Path = args.dir
+    limit: int = args.limit
+    workers: int = args.workers
+    files = sorted(samples_dir.glob("*.jpg")) + sorted(samples_dir.glob("*.png"))
     if limit > 0:
         files = files[:limit]
     if not files:
-        print(f"未找到 JPG 文件: {SAMPLES_DIR}", flush=True)
+        print(f"未找到 JPG/PNG 文件: {samples_dir}", flush=True)
         sys.exit(1)
+    ground_truth = _load_ground_truth(samples_dir)
 
     print(f"开始并行压测 {len(files)} 张成绩单（workers={workers}，只读）...", flush=True)
     t_all = time.perf_counter()
@@ -135,6 +160,43 @@ def main() -> None:
         lines.extend(["", "## 重复学号提醒", ""])
         for sno, flist in dups.items():
             lines.append(f"- `{sno}`: {', '.join(flist)}")
+
+    if ground_truth:
+        exact_ok = 0
+        name_mismatch: list[str] = []
+        not_in_gt: list[str] = []
+        matched_snos: set[str] = set()
+        for r in results:
+            sno = (r["parsed"].get("studentNo") or "").strip()
+            name = (r["parsed"].get("name") or "").strip()
+            if not sno:
+                continue
+            if sno in ground_truth:
+                matched_snos.add(sno)
+                if name == ground_truth[sno]:
+                    exact_ok += 1
+                else:
+                    name_mismatch.append(f"`{r['file']}`: 学号 `{sno}` 识别姓名=`{name}` ≠ 名单=`{ground_truth[sno]}`")
+            else:
+                not_in_gt.append(f"`{r['file']}`: 识别学号=`{sno}` 姓名=`{name}`（不在名单中）")
+        missing_gt = sorted(set(ground_truth.keys()) - matched_snos)
+        lines.extend([
+            "",
+            "## 真值比对（`_本班名单.csv`）",
+            "",
+            f"- **名单总数**：{len(ground_truth)} 人",
+            f"- **学号命中名单**：**{len(matched_snos)}/{len(ground_truth)}**",
+            f"- **学号+姓名双完全匹配**：**{exact_ok}/{len(ground_truth)}**（{exact_ok/len(ground_truth)*100:.1f}%）",
+        ])
+        if name_mismatch:
+            lines.extend(["", "### 姓名不匹配", ""])
+            lines.extend(f"- {m}" for m in name_mismatch)
+        if not_in_gt:
+            lines.extend(["", "### 识别学号不在名单中", ""])
+            lines.extend(f"- {m}" for m in not_in_gt)
+        if missing_gt:
+            lines.extend(["", f"### 名单中未被匹配到的学号（{len(missing_gt)} 个）", ""])
+            lines.extend(f"- `{s}`（{ground_truth[s]}）" for s in missing_gt)
 
     first = results[0]
     lines.extend([

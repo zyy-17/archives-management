@@ -10,14 +10,82 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 from PIL import Image, ImageOps
 
+from courses import cross_validate_summary, extract_courses_from_result
 from preprocess import deskew_pil_image, enhance_bgr_for_ocr
+
+TEMPLATES_PATH = Path(__file__).resolve().parent / "templates.json"
+_TEMPLATES_CACHE: list[dict[str, Any]] | None = None
+
+
+def load_templates() -> list[dict[str, Any]]:
+    """加载可配置多版式模板（templates.json）。"""
+    global _TEMPLATES_CACHE
+    if _TEMPLATES_CACHE is not None:
+        return _TEMPLATES_CACHE
+    try:
+        data = json.loads(TEMPLATES_PATH.read_text(encoding="utf-8"))
+        templates = data.get("templates") or []
+        if templates:
+            _TEMPLATES_CACHE = templates
+            return templates
+    except Exception:
+        pass
+    _TEMPLATES_CACHE = [
+        {
+            "id": "landscape_standard",
+            "name": "横版标准学生成绩单（存档）",
+            "orientation": "landscape",
+            "headerRoi": [0.0, 0.068, 1.0, 0.118],
+            "headerMaxWidth": 1800,
+            "headerWideRoi": [0.0, 0.03, 1.0, 0.15],
+            "headerWideMaxWidth": 1800,
+            "summaryRoi": [0.62, 0.48, 0.98, 0.80],
+            "summaryMaxWidth": 960,
+            "summaryAltRoi": [0.34, 0.50, 0.98, 0.84],
+            "summaryAltMaxWidth": 960,
+            "courseRoi": [0.01, 0.118, 0.99, 0.82],
+            "courseMaxWidth": 1800,
+            "courseColumns": 3,
+        },
+        {
+            "id": "portrait_card",
+            "name": "竖版学生成绩卡（表格型）",
+            "orientation": "portrait",
+            "headerRoi": [0.0, 0.02, 1.0, 0.28],
+            "headerMaxWidth": 1800,
+            "summaryRoi": [0.0, 0.02, 1.0, 0.28],
+            "summaryMaxWidth": 1800,
+            "courseRoi": [0.0, 0.26, 1.0, 0.92],
+            "courseMaxWidth": 1800,
+            "courseColumns": 1,
+        },
+    ]
+    return _TEMPLATES_CACHE
+
+
+def _select_template(img: Image.Image) -> dict[str, Any]:
+    want = "portrait" if img.height > img.width else "landscape"
+    for tpl in load_templates():
+        if tpl.get("orientation") == want:
+            return tpl
+    return load_templates()[0]
+
+
+def _fix_numeric_homoglyphs(raw: str | None) -> str | None:
+    """在纯数字/小数上下文中修正 OCR 常见形近字（O->0, l/I/|->1, S->5, B->8, Z->2）。"""
+    if not raw:
+        return None
+    trans = str.maketrans({"O": "0", "o": "0", "D": "0", "l": "1", "I": "1", "|": "1", "S": "5", "B": "8", "Z": "2"})
+    return raw.translate(trans)
 
 _KNOWN_STOP_LABELS_LIST = [
     "姓名", "学号", "性别", "院系", "学院", "专业", "班级", "民族",
@@ -69,10 +137,18 @@ def _normalize_duration(raw: str | None) -> str | None:
     return f"{m.group(1)}年"
 
 
-def _group_ocr_lines(result: list[Any] | None, y_tol_ratio: float = 0.55) -> list[dict[str, Any]]:
-    """将 RapidOCR 返回的框按行聚合、行内从左到右排序，便于锚点正则提取。"""
+def _group_ocr_lines(
+    result: list[Any] | None,
+    y_tol_ratio: float = 0.55,
+    roi: tuple[float, float, float, float] | None = None,
+    crop_shape: tuple[int, int] | None = None,
+) -> list[dict[str, Any]]:
+    """将 RapidOCR 返回的框按行聚合、行内从左到右排序，并换算归一化坐标 bbox。"""
     if not result:
         return []
+
+    rx1, ry1, rx2, ry2 = roi if roi else (0.0, 0.0, 1.0, 1.0)
+    ch, cw = crop_shape if crop_shape else (0, 0)
 
     items: list[dict[str, Any]] = []
     for entry in result:
@@ -81,10 +157,18 @@ def _group_ocr_lines(result: list[Any] | None, y_tol_ratio: float = 0.55) -> lis
         box, text, score = entry[0], str(entry[1]).strip(), float(entry[2])
         if not text:
             continue
-        xs = [p[0] for p in box]
-        ys = [p[1] for p in box]
-        x_min, x_max = float(min(xs)), float(max(xs))
-        y_min, y_max = float(min(ys)), float(max(ys))
+        xs = [float(p[0]) for p in box]
+        ys = [float(p[1]) for p in box]
+        x_min, x_max = min(xs), max(xs)
+        y_min, y_max = min(ys), max(ys)
+        norm_bbox = None
+        if cw > 0 and ch > 0:
+            norm_bbox = [
+                round(rx1 + (x_min / cw) * (rx2 - rx1), 4),
+                round(ry1 + (y_min / ch) * (ry2 - ry1), 4),
+                round(rx1 + (x_max / cw) * (rx2 - rx1), 4),
+                round(ry1 + (y_max / ch) * (ry2 - ry1), 4),
+            ]
         items.append(
             {
                 "text": text,
@@ -93,6 +177,7 @@ def _group_ocr_lines(result: list[Any] | None, y_tol_ratio: float = 0.55) -> lis
                 "x_max": x_max,
                 "y_mid": (y_min + y_max) / 2.0,
                 "height": max(1.0, y_max - y_min),
+                "bbox": norm_bbox,
             }
         )
 
@@ -140,7 +225,7 @@ def _to_float(raw: str | None, min_val: float = 0.0, max_val: float = 1000.0) ->
     if not raw:
         return None
     try:
-        v = float(raw)
+        v = float(_fix_numeric_homoglyphs(raw) or raw)
         if min_val <= v <= max_val:
             return round(v, 2)
     except ValueError:
@@ -152,7 +237,7 @@ def _to_int(raw: str | None, min_val: int = 0, max_val: int = 1000) -> int | Non
     if not raw:
         return None
     try:
-        v = int(float(raw))
+        v = int(float(_fix_numeric_homoglyphs(raw) or raw))
         if min_val <= v <= max_val:
             return v
     except ValueError:
@@ -196,7 +281,10 @@ def _parse_header(lines: list[dict[str, Any]]) -> dict[str, Any]:
             return None
         return val
 
-    student_no = grab(r"学号\s*[: ]*\s*(\d{6,15})")
+    student_no_raw = grab(r"学号\s*[: ]*\s*([\dOoDlI|SBZ]{6,15})")
+    student_no = _fix_numeric_homoglyphs(student_no_raw) if student_no_raw else None
+    if student_no and not re.fullmatch(r"\d{6,15}", student_no):
+        student_no = None
     name = grab(rf"姓名\s*[: ]*\s*([^\s:;,]+?){_stop_except('姓名')}")
     gender_raw = grab(r"性别\s*[: ]*\s*(男|女)")
     college = grab(rf"(?:学院|院系)\s*[: ]*\s*(.+?){_stop_except('学院', '院系')}")
@@ -294,6 +382,116 @@ def _calc_confidence(lines: list[dict[str, Any]], parsed: dict[str, Any]) -> flo
     return round(min(1.0, line_avg * 0.65 + completeness * 0.35), 4)
 
 
+def _visual_width(s: str) -> float:
+    """估算字符串相对显示宽度（中文约 2，ASCII/数字/标点约 1）。"""
+    total = 0.0
+    for ch in s:
+        if "\u4e00" <= ch <= "\u9fff" or "\u3000" <= ch <= "\u303f" or "\uff00" <= ch <= "\uffef":
+            total += 2.0
+        else:
+            total += 1.0
+    return total
+
+
+def _slice_bbox_for_substring(text: str, bbox: list[float] | None, start_idx: int, end_idx: int) -> list[float] | None:
+    """当一个 OCR 框包含多个字段时，按字符显示宽度比例裁剪出目标字段的子框。"""
+    if not bbox or len(bbox) != 4 or start_idx < 0 or end_idx <= start_idx:
+        return bbox
+    total_w = _visual_width(text)
+    if total_w <= 0:
+        return bbox
+    x1, y1, x2, y2 = bbox
+    prefix_w = _visual_width(text[:start_idx])
+    match_w = _visual_width(text[start_idx:end_idx])
+    # 给左右留一点点呼吸边距
+    pad = 0.004
+    sub_x1 = max(x1, x1 + (prefix_w / total_w) * (x2 - x1) - pad)
+    sub_x2 = min(x2, x1 + ((prefix_w + match_w) / total_w) * (x2 - x1) + pad)
+    return [round(sub_x1, 4), round(y1, 4), round(sub_x2, 4), round(y2, 4)]
+
+
+def _build_field_meta(
+    parsed: dict[str, Any],
+    lines: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """为每个已提取字段匹配源 OCR 框的置信度与精确子框 bbox [x1, y1, x2, y2]。"""
+    meta: dict[str, dict[str, Any]] = {}
+    all_items: list[dict[str, Any]] = []
+    for ln in lines:
+        for it in ln.get("items") or []:
+            all_items.append(it)
+
+    label_map = {
+        "studentNo": "学号", "name": "姓名", "gender": "性别",
+        "college": "学院", "major": "专业", "className": "班级",
+        "enrollmentDate": "入学日期", "duration": "学制",
+        "totalCredits": "总学分", "avgScore": "平均学分绩", "gpa": "GPA",
+        "cet4Score": "CET4", "cet6Score": "CET6", "peScore": "体测",
+    }
+
+    for field, val in parsed.items():
+        if val is None or val == "":
+            continue
+        needle = str(val).replace(" ", "")
+        needles = [needle]
+        if field == "enrollmentDate" and "-" in needle:
+            needles.append(needle.replace("-", ""))
+        if field in ("totalCredits", "avgScore", "peScore") and needle.endswith(".0"):
+            needles.append(needle[:-2])
+
+        kw = label_map.get(field, "")
+        best_item: dict[str, Any] | None = None
+        best_span: tuple[int, int] | None = None
+
+        for it in all_items:
+            raw_txt = it["text"]
+            txt = raw_txt.replace("：", ":")
+            for n in needles:
+                if not n:
+                    continue
+                pos = txt.find(n)
+                if pos >= 0:
+                    start_pos = pos
+                    end_pos = pos + len(n)
+                    # 若左侧紧挨着字段标签（如 "班级:"），一并框住更清晰
+                    if kw:
+                        lbl_pos = txt.rfind(kw, 0, pos)
+                        if lbl_pos >= 0 and (pos - lbl_pos) <= len(kw) + 3:
+                            start_pos = lbl_pos
+                    best_item = it
+                    best_span = (start_pos, end_pos)
+                    break
+            if best_item:
+                break
+
+        if best_item:
+            sub_bbox = (
+                _slice_bbox_for_substring(best_item["text"].replace("：", ":"), best_item.get("bbox"), best_span[0], best_span[1])
+                if best_span else best_item.get("bbox")
+            )
+            meta[field] = {
+                "score": round(float(best_item["score"]), 4),
+                "bbox": sub_bbox,
+            }
+        elif kw:
+            for it in all_items:
+                txt_up = it["text"].replace(" ", "").upper()
+                if kw.upper() in txt_up:
+                    meta[field] = {
+                        "score": round(float(it["score"]), 4),
+                        "bbox": it.get("bbox"),
+                    }
+                    break
+    return meta
+
+
+def _merge_missing(target: dict[str, Any], candidate: dict[str, Any]) -> None:
+    """字段级合并：仅补齐 target 中为空的字段，绝不覆盖已有有效识别结果。"""
+    for k, v in candidate.items():
+        if (target.get(k) is None or target.get(k) == "") and (v is not None and v != ""):
+            target[k] = v
+
+
 def _finalize_result(
     strategy: str,
     parsed: dict[str, Any],
@@ -304,6 +502,9 @@ def _finalize_result(
     t0: float,
     native_pdf: bool = False,
     preprocess_applied: list[str] | None = None,
+    template_id: str | None = None,
+    courses: list[dict[str, Any]] | None = None,
+    cross_validation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     for key, label in [
         ("studentNo", "学号"),
@@ -319,16 +520,29 @@ def _finalize_result(
         required = ["studentNo", "name", "college", "major", "className"]
         completeness = sum(1 for k in required if parsed.get(k)) / len(required)
         confidence = round(min(1.0, 0.65 + completeness * 0.35), 4)
+        field_meta: dict[str, dict[str, Any]] = {
+            k: {"score": 1.0, "bbox": None} for k, v in parsed.items() if v is not None and v != ""
+        }
     else:
         confidence = _calc_confidence(all_line_dicts, parsed)
+        field_meta = _build_field_meta(parsed, all_line_dicts)
+
+    if courses is None:
+        courses = []
+    if cross_validation is None:
+        cross_validation = cross_validate_summary(parsed, courses)
 
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
     return {
         "ok": bool(parsed.get("studentNo") and parsed.get("name")),
         "strategy": strategy,
+        "templateId": template_id or ("pdf_native" if native_pdf else "unknown"),
         "confidence": confidence,
         "elapsedMs": elapsed_ms,
         "parsed": parsed,
+        "fieldMeta": field_meta,
+        "courses": courses,
+        "crossValidation": cross_validation,
         "warnings": warnings,
         "preprocessApplied": preprocess_applied or [],
         "rawHeaderLines": [_mask_sensitive(s) for s in header_lines],
@@ -462,8 +676,41 @@ def parse_transcript_pdf_bytes(data: bytes) -> dict[str, Any] | None:
         doc.close()
 
 
-def parse_transcript_image(ocr_engine: Any, img: Image.Image) -> dict[str, Any]:
-    """执行成绩单图片 OCR 解析并输出统一结构化字典（兼容横版与竖版表格及自适应图像预处理）。"""
+def _parse_orientation_fallback(
+    ocr_engine: Any,
+    img: Image.Image,
+    prep_fn: Any,
+) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
+    """仅在正置整图仍未识别出学号时，尝试 90°/180°/270° 旋转试探。"""
+    best_data: dict[str, Any] = {}
+    best_lines: list[dict[str, Any]] = []
+    best_angle = 0
+    best_score = -1
+    for angle in (90, 180, 270):
+        rotated = img.rotate(angle, expand=True)
+        arr = prep_fn(_resize_max_side(rotated, 1600))
+        res = _run_ocr(ocr_engine, arr, use_cls=True)
+        lines = _group_ocr_lines(res, roi=(0.0, 0.0, 1.0, 1.0), crop_shape=arr.shape[:2])
+        data = _parse_header(lines)
+        hits = sum(1 for k in ("studentNo", "name", "college", "major", "className") if data.get(k))
+        if data.get("studentNo"):
+            hits += 5
+        if hits > best_score:
+            best_score = hits
+            best_data = data
+            best_lines = lines
+            best_angle = angle
+        if data.get("studentNo") and data.get("name"):
+            break
+    return best_data, best_lines, best_angle
+
+
+def parse_transcript_image(
+    ocr_engine: Any,
+    img: Image.Image,
+    include_courses: bool = True,
+) -> dict[str, Any]:
+    """执行成绩单图片 OCR 解析并输出统一结构化字典（多模板 + 课程明细 + 字段定位 + 自适应预处理）。"""
     t0 = time.perf_counter()
     img = ImageOps.exif_transpose(img).convert("RGB")
     strategy = "roi"
@@ -482,18 +729,24 @@ def parse_transcript_image(ocr_engine: Any, img: Image.Image) -> dict[str, Any]:
                 preprocess_applied.append(st)
         return out
 
-    is_portrait = img.height > img.width
+    tpl = _select_template(img)
+    template_id = str(tpl.get("id") or "landscape_standard")
+    is_portrait = tpl.get("orientation") == "portrait"
 
     header_lines: list[dict[str, Any]] = []
     summary_lines: list[dict[str, Any]] = []
     full_lines: list[dict[str, Any]] = []
     header_data: dict[str, Any] = {}
     summary_data: dict[str, Any] = {}
+    courses: list[dict[str, Any]] = []
+
+    def _need_header_retry(d: dict[str, Any]) -> bool:
+        return not all(d.get(k) for k in ("studentNo", "name", "college", "major", "className", "enrollmentDate"))
 
     if is_portrait:
-        # 竖版表格型成绩卡（顶部 2%~28% 集中包含院系/姓名/学号/入学时间/学制与学分汇总）
-        top_arr = _prep_ocr(_crop_ratio(img, 0.00, 0.02, 1.00, 0.28, max_width=2000))
-        header_lines = _group_ocr_lines(_run_ocr(ocr_engine, top_arr, use_cls=False))
+        h_roi = tuple(tpl.get("headerRoi") or (0.00, 0.02, 1.00, 0.28))
+        top_arr = _prep_ocr(_crop_ratio(img, *h_roi, max_width=int(tpl.get("headerMaxWidth") or 1800)))
+        header_lines = _group_ocr_lines(_run_ocr(ocr_engine, top_arr, use_cls=False), roi=h_roi, crop_shape=top_arr.shape[:2])
         header_data = _parse_header(header_lines)
         summary_data = _parse_summary(header_lines)
         summary_lines = header_lines
@@ -501,55 +754,83 @@ def parse_transcript_image(ocr_engine: Any, img: Image.Image) -> dict[str, Any]:
         if not header_data.get("studentNo") or not header_data.get("name"):
             strategy = "fallback_full"
             warnings.append("竖版顶部 ROI 未提全学号/姓名，已自动触发整图 OCR 兜底")
-            full_arr = _prep_ocr(_resize_max_side(img, 2000))
-            full_lines = _group_ocr_lines(_run_ocr(ocr_engine, full_arr, use_cls=True))
-            header_data = _parse_header(full_lines)
-            summary_data = _parse_summary(full_lines)
+            full_arr = _prep_ocr(_resize_max_side(img, 1800))
+            full_lines = _group_ocr_lines(_run_ocr(ocr_engine, full_arr, use_cls=True), roi=(0.0, 0.0, 1.0, 1.0), crop_shape=full_arr.shape[:2])
+            _merge_missing(header_data, _parse_header(full_lines))
+            _merge_missing(summary_data, _parse_summary(full_lines))
     else:
-        # 横版学生成绩单（存档）：紧凑头部元数据区
-        header_arr = _prep_ocr(_crop_ratio(img, 0.00, 0.068, 1.00, 0.118, max_width=2000))
-        header_lines = _group_ocr_lines(_run_ocr(ocr_engine, header_arr, use_cls=False))
+        h_roi = tuple(tpl.get("headerRoi") or (0.00, 0.068, 1.00, 0.118))
+        header_arr = _prep_ocr(_crop_ratio(img, *h_roi, max_width=int(tpl.get("headerMaxWidth") or 1800)))
+        header_lines = _group_ocr_lines(_run_ocr(ocr_engine, header_arr, use_cls=False), roi=h_roi, crop_shape=header_arr.shape[:2])
         header_data = _parse_header(header_lines)
 
-        if not header_data.get("studentNo") or not header_data.get("enrollmentDate"):
-            header_wide = _prep_ocr(_crop_ratio(img, 0.00, 0.03, 1.00, 0.15, max_width=2000))
-            wide_lines = _group_ocr_lines(_run_ocr(ocr_engine, header_wide, use_cls=False))
+        if _need_header_retry(header_data):
+            hw_roi = tuple(tpl.get("headerWideRoi") or (0.00, 0.03, 1.00, 0.15))
+            header_wide = _prep_ocr(_crop_ratio(img, *hw_roi, max_width=int(tpl.get("headerWideMaxWidth") or 1800)))
+            wide_lines = _group_ocr_lines(_run_ocr(ocr_engine, header_wide, use_cls=False), roi=hw_roi, crop_shape=header_wide.shape[:2])
             wide_data = _parse_header(wide_lines)
-            for k, v in wide_data.items():
-                if not header_data.get(k) and v:
-                    header_data[k] = v
+            _merge_missing(header_data, wide_data)
             if wide_lines and wide_data.get("studentNo"):
                 header_lines = wide_lines
 
         if not header_data.get("studentNo") or not header_data.get("name"):
             strategy = "fallback_full"
             warnings.append("头部 ROI 未提全学号/姓名，已自动触发整图 OCR 兜底")
-            full_arr = _prep_ocr(_resize_max_side(img, 2000))
-            full_lines = _group_ocr_lines(_run_ocr(ocr_engine, full_arr, use_cls=True))
-            header_data = _parse_header(full_lines)
+            full_arr = _prep_ocr(_resize_max_side(img, 1800))
+            full_lines = _group_ocr_lines(_run_ocr(ocr_engine, full_arr, use_cls=True), roi=(0.0, 0.0, 1.0, 1.0), crop_shape=full_arr.shape[:2])
+            _merge_missing(header_data, _parse_header(full_lines))
 
         if strategy == "fallback_full" and full_lines:
             summary_lines = full_lines
-            summary_data = _parse_summary(summary_lines)
+            _merge_missing(summary_data, _parse_summary(summary_lines))
         else:
-            summary_arr = _prep_ocr(_crop_ratio(img, 0.62, 0.48, 0.98, 0.80, max_width=1100))
-            summary_lines = _group_ocr_lines(_run_ocr(ocr_engine, summary_arr, use_cls=False))
+            s_roi = tuple(tpl.get("summaryRoi") or (0.62, 0.48, 0.98, 0.80))
+            summary_arr = _prep_ocr(_crop_ratio(img, *s_roi, max_width=int(tpl.get("summaryMaxWidth") or 960)))
+            summary_lines = _group_ocr_lines(_run_ocr(ocr_engine, summary_arr, use_cls=False), roi=s_roi, crop_shape=summary_arr.shape[:2])
             summary_data = _parse_summary(summary_lines)
             if summary_data.get("totalCredits") is None and summary_data.get("gpa") is None:
-                alt_arr = _prep_ocr(_crop_ratio(img, 0.34, 0.50, 0.98, 0.84, max_width=1050))
-                alt_lines = _group_ocr_lines(_run_ocr(ocr_engine, alt_arr, use_cls=False))
+                sa_roi = tuple(tpl.get("summaryAltRoi") or (0.34, 0.50, 0.98, 0.84))
+                alt_arr = _prep_ocr(_crop_ratio(img, *sa_roi, max_width=int(tpl.get("summaryAltMaxWidth") or 960)))
+                alt_lines = _group_ocr_lines(_run_ocr(ocr_engine, alt_arr, use_cls=False), roi=sa_roi, crop_shape=alt_arr.shape[:2])
                 alt_summary = _parse_summary(alt_lines)
-                for k, v in alt_summary.items():
-                    if summary_data.get(k) is None and v is not None:
-                        summary_data[k] = v
+                _merge_missing(summary_data, alt_summary)
                 if any(v is not None for v in alt_summary.values()):
                     summary_lines = alt_lines
                     warnings.append("右下汇总区未命中关键指标，已扩宽至中右区域重试")
 
+    # 若正置整图兜底后仍无学号，触发 90/180/270° 四方向试探（对正常图片零开销）
+    if not header_data.get("studentNo"):
+        rot_data, rot_lines, rot_angle = _parse_orientation_fallback(ocr_engine, img, _prep_ocr)
+        if rot_data.get("studentNo"):
+            _merge_missing(header_data, rot_data)
+            _merge_missing(summary_data, _parse_summary(rot_lines))
+            full_lines = rot_lines
+            strategy = f"rotate_{rot_angle}"
+            preprocess_applied.append(f"rotate({rot_angle}°)")
+            warnings.append(f"检测到大幅旋转，已自动按 {rot_angle}° 矫正识别")
+
+    # 课程明细表识别 + 数学交叉校验
+    if include_courses and tpl.get("courseRoi"):
+        try:
+            c_roi = tuple(tpl["courseRoi"])
+            c_arr = _prep_ocr(_crop_ratio(img, *c_roi, max_width=int(tpl.get("courseMaxWidth") or 1800)))
+            c_raw = _run_ocr(ocr_engine, c_arr, use_cls=False)
+            courses = extract_courses_from_result(
+                c_raw,
+                roi=c_roi,
+                img_size=img.size,
+                crop_shape=c_arr.shape[:2],
+                num_columns=int(tpl.get("courseColumns") or 3),
+            )
+        except Exception as exc:
+            warnings.append(f"课程明细解析跳过: {exc}")
+
     parsed = {**header_data, **summary_data}
+    cv_res = cross_validate_summary(parsed, courses)
+
     all_lines = header_lines + (summary_lines if summary_lines is not header_lines else []) if strategy == "roi" else full_lines
-    raw_h = [l["text"] for l in (full_lines if strategy == "fallback_full" else header_lines)]
-    raw_s = [] if (is_portrait or strategy == "fallback_full") else [l["text"] for l in summary_lines]
+    raw_h = [l["text"] for l in (full_lines if strategy.startswith(("fallback", "rotate")) else header_lines)]
+    raw_s = [] if (is_portrait or strategy.startswith(("fallback", "rotate"))) else [l["text"] for l in summary_lines]
     return _finalize_result(
         strategy=strategy,
         parsed=parsed,
@@ -560,4 +841,7 @@ def parse_transcript_image(ocr_engine: Any, img: Image.Image) -> dict[str, Any]:
         t0=t0,
         native_pdf=False,
         preprocess_applied=preprocess_applied,
+        template_id=template_id,
+        courses=courses,
+        cross_validation=cv_res,
     )
