@@ -3,7 +3,10 @@ package com.archives.service;
 import com.archives.common.BizException;
 import com.archives.config.ArchiveProperties;
 import com.archives.dto.ArchiveDtos.UploadItemView;
+import com.archives.entity.ArchiveDocument;
+import com.archives.mapper.ArchiveDocumentMapper;
 import com.archives.security.AuthUser;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,6 +24,7 @@ import java.util.concurrent.*;
 public class BatchUploadService {
     private final ArchiveService archiveService;
     private final ArchiveProperties properties;
+    private final ArchiveDocumentMapper docMapper;
 
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
     private final ConcurrentHashMap<String, BatchJob> jobs = new ConcurrentHashMap<>();
@@ -136,6 +140,52 @@ public class BatchUploadService {
             }
         });
 
+        return job;
+    }
+
+    public BatchJob startBatchRetryPending(AuthUser operator) {
+        List<ArchiveDocument> pending = docMapper.selectList(new LambdaQueryWrapper<ArchiveDocument>()
+                .in(ArchiveDocument::getStatus, List.of("PENDING", "UNRECOGNIZED", "FAILED"))
+                .orderByDesc(ArchiveDocument::getCreatedAt));
+        if (pending.isEmpty()) {
+            throw new BizException("当前没有待处理或未识别的文件");
+        }
+        String batchId = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        BatchJob job = new BatchJob();
+        job.setBatchId(batchId);
+        job.setStatus("RUNNING");
+        job.setTotal(pending.size());
+        job.setStartedAt(LocalDateTime.now());
+        jobs.put(batchId, job);
+
+        executor.submit(() -> {
+            try {
+                for (ArchiveDocument doc : pending) {
+                    job.setCurrentFile(doc.getTitle() != null ? doc.getTitle() : ("文档 #" + doc.getId()));
+                    try {
+                        UploadItemView item = archiveService.recognizeDocument(doc.getId(), operator);
+                        job.getItems().add(item);
+                        if ("ARCHIVED".equals(item.getStatus())) {
+                            job.setArchived(job.getArchived() + 1);
+                        } else {
+                            job.setFailed(job.getFailed() + 1);
+                        }
+                    } catch (Exception e) {
+                        log.warn("Retry batch {} failed on docId={}: {}", batchId, doc.getId(), e.getMessage());
+                        job.setFailed(job.getFailed() + 1);
+                    } finally {
+                        job.setProcessed(job.getProcessed() + 1);
+                    }
+                }
+                job.setCurrentFile(null);
+                job.setStatus("COMPLETED");
+            } catch (Exception e) {
+                log.error("Retry batch {} aborted", batchId, e);
+                job.setStatus("FAILED");
+            } finally {
+                job.setFinishedAt(LocalDateTime.now());
+            }
+        });
         return job;
     }
 

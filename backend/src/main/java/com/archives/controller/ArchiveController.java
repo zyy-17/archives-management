@@ -58,6 +58,11 @@ public class ArchiveController {
         return Result.ok(archiveService.listUploads(status));
     }
 
+    @PostMapping("/file/uploads/recognize-pending")
+    public Result<BatchJob> recognizePending(@AuthenticationPrincipal AuthUser user) {
+        return Result.ok(batchUploadService.startBatchRetryPending(user));
+    }
+
     @PostMapping("/file/uploads/{docId}/recognize")
     public Result<UploadItemView> recognize(@PathVariable Long docId,
                                             @AuthenticationPrincipal AuthUser user) {

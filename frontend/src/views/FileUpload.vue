@@ -6,6 +6,15 @@
         <p class="page-subtitle">本地离线 RapidOCR 自动识别学号、姓名、学院与学业汇总；支持图片、PDF、ZIP 批量上传</p>
       </div>
       <div class="header-actions">
+        <el-button
+          v-if="pendingRetryCount > 0"
+          type="warning"
+          plain
+          :loading="uploading"
+          @click="retryAllPending"
+        >
+          <el-icon><RefreshRight /></el-icon>识别待处理文件 ({{ pendingRetryCount }})
+        </el-button>
         <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width: 126px" @change="loadUploads">
           <el-option label="已归档" value="ARCHIVED" />
           <el-option label="未识别" value="UNRECOGNIZED" />
@@ -233,6 +242,10 @@ async function loadUploads() {
   }
 }
 
+const pendingRetryCount = computed(() =>
+  uploads.value.filter((i) => ['PENDING', 'UNRECOGNIZED', 'FAILED'].includes(i.status)).length
+)
+
 const batchJob = ref(null)
 let batchTimer = null
 const batchPercent = computed(() => {
@@ -244,6 +257,41 @@ function stopBatchPoll() {
   if (batchTimer) {
     clearInterval(batchTimer)
     batchTimer = null
+  }
+}
+
+function startPollingBatch(job) {
+  batchJob.value = job
+  batchTimer = setInterval(async () => {
+    try {
+      const st = await request.get(`/file/upload/batch/${batchJob.value.batchId}`)
+      batchJob.value = st.data
+      if (st.data.status !== 'RUNNING') {
+        stopBatchPoll()
+        uploading.value = false
+        const d = st.data
+        ElMessage.success(`处理完成：已归档 ${d.archived} 份，重复 ${d.duplicate} 份，异常 ${d.failed} 份`)
+        await Promise.all([loadUploads(), loadOptions()])
+      } else {
+        loadUploads()
+      }
+    } catch {
+      stopBatchPoll()
+      uploading.value = false
+    }
+  }, 1200)
+}
+
+async function retryAllPending() {
+  uploading.value = true
+  stopBatchPoll()
+  try {
+    const res = await request.post('/file/uploads/recognize-pending')
+    ElMessage.info(`已开始批量重识 ${res.data.total} 份待处理文件…`)
+    startPollingBatch(res.data)
+  } catch (e) {
+    uploading.value = false
+    throw e
   }
 }
 
@@ -263,27 +311,9 @@ async function startUpload() {
   stopBatchPoll()
   try {
     const res = await request.post('/file/upload/async', fd)
-    batchJob.value = res.data
     pendingFiles.value = []
     ElMessage.info(`已加入异步队列，共 ${res.data.total} 个文件，正在实时识别…`)
-    batchTimer = setInterval(async () => {
-      try {
-        const st = await request.get(`/file/upload/batch/${batchJob.value.batchId}`)
-        batchJob.value = st.data
-        if (st.data.status !== 'RUNNING') {
-          stopBatchPoll()
-          uploading.value = false
-          const d = st.data
-          ElMessage.success(`处理完成：已归档 ${d.archived} 份，重复 ${d.duplicate} 份，异常 ${d.failed} 份`)
-          await Promise.all([loadUploads(), loadOptions()])
-        } else {
-          loadUploads()
-        }
-      } catch {
-        stopBatchPoll()
-        uploading.value = false
-      }
-    }, 1200)
+    startPollingBatch(res.data)
   } catch (e) {
     uploading.value = false
     throw e
